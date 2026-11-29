@@ -52,8 +52,9 @@ func NormalizeHostPort(rawURL string) string {
 		port = defaultPort(scheme)
 	}
 
-	// Return just hostname:port (no scheme prefix)
-	return fmt.Sprintf("%s:%s", hostname, port)
+	// Host keys are case-insensitive: fold so a case-variant of the same
+	// host shares one limiter, backoff and tracker bucket.
+	return fmt.Sprintf("%s:%s", foldHostCase(hostname), port)
 }
 
 // extractHostPort attempts to extract host:port from a string when URL parsing fails
@@ -94,10 +95,20 @@ func extractHostPort(s string) string {
 			port = defaultPort(scheme)
 		}
 		// Return just host:port (no scheme prefix)
-		return fmt.Sprintf("%s:%s", host, port)
+		return fmt.Sprintf("%s:%s", foldHostCase(host), port)
 	}
 
-	return fmt.Sprintf("%s:%s", s, defaultPort(scheme))
+	return fmt.Sprintf("%s:%s", foldHostCase(s), defaultPort(scheme))
+}
+
+// foldHostCase lowercases a host for keying. DNS names are case-insensitive,
+// but an IPv6 zone identifier (fe80::1%eth0) names a local interface and can
+// be case-sensitive, so the zone keeps its spelling.
+func foldHostCase(host string) string {
+	if i := strings.LastIndexByte(host, '%'); i != -1 {
+		return strings.ToLower(host[:i]) + host[i:]
+	}
+	return strings.ToLower(host)
 }
 
 func defaultPort(scheme string) string {
