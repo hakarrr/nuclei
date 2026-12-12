@@ -357,12 +357,13 @@ func (e *TemplateExecuter) getTemplateType() string {
 	return e.requests[0].Type().String()
 }
 
-// checkDuplicateRequestIDs rejects a flow template in which two requests of
-// the same protocol share an id, or one request carries a numeric id that
-// collides with another request's position. The flow executor keys the
-// requests of one protocol in a map by id, falling back to the request's
-// 1-based position when no id is set, so both shapes silently replace one
-// request with another and make one of them unreachable.
+// checkDuplicateRequestIDs rejects a template in which two requests of the
+// same protocol share an id, or one request carries a numeric id that
+// collides with another request's position. Every engine names the values a
+// request hands to later requests by its id, so a shared id lets the second
+// request's values replace the first's. The flow executor also keys requests
+// by id, falling back to the 1-based position, so either shape makes one
+// request unreachable from the flow.
 func checkDuplicateRequestIDs(requests []protocols.Request, flow bool) error {
 	kind := "template"
 	if flow {

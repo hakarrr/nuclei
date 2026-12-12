@@ -42,7 +42,7 @@ http:
 
 // Two blocks of a protocol cannot share a request id in any template: the id
 // names the values a block hands to the blocks after it, so the second block
-// silently loses to the first. The flow engine rejected it already; a
+// silently replaces the first. The flow engine rejected it already; a
 // multiprotocol template used to parse and run with one block's values lost.
 //
 //nolint:paralleltest // protocolstate is initialized through the global options
