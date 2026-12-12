@@ -379,8 +379,15 @@ func (f *FlowExecutor) ReadDataFromFile(payload string) ([]string, error) {
 // a body, where a list has no meaning: without this a multi-value extract sent
 // the next request to a path holding the whole list, "[a b]", where the other
 // engines send the first value.
-func (f *FlowExecutor) requestValues() output.InternalEvent {
+//
+// A request that iterates all values is the exception: it sends one request per
+// value of the list, so it is handed the whole list and expands it itself.
+func (f *FlowExecutor) requestValues(req protocols.Request) output.InternalEvent {
 	values := f.options.GetTemplateCtx(f.ctx.Input.MetaInput).GetAll()
+
+	if iterating, ok := req.(iteratingRequest); ok && iterating.IteratesAllValues() {
+		return output.InternalEvent(values)
+	}
 
 	for _, key := range f.flattenKeysSnapshot() {
 		switch value := values[key].(type) {
@@ -396,6 +403,13 @@ func (f *FlowExecutor) requestValues() output.InternalEvent {
 	}
 
 	return output.InternalEvent(values)
+}
+
+// iteratingRequest is a request that sends one request per value of a value an
+// extractor produced more than once, so it needs the list rather than its first
+// match.
+type iteratingRequest interface {
+	IteratesAllValues() bool
 }
 
 // addFlattenKey records a key to flatten before the next request. A key is

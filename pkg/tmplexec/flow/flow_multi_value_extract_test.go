@@ -92,6 +92,42 @@ http:
           - 200
 `
 
+// flowIterateAllTemplate extracts three values and sends them to a request that
+// iterates all of them: the request runs once per value.
+const flowIterateAllTemplate = `id: flow-iterate-all
+
+info:
+  name: flow iterate all
+  author: test
+  severity: info
+
+flow: |
+  http(1);
+  http(2);
+
+http:
+  - id: first
+    method: GET
+    path:
+      - "{{BaseURL}}/list"
+    extractors:
+      - type: regex
+        name: token
+        internal: true
+        part: body
+        regex:
+          - "token=([a-z]+)"
+  - id: second
+    method: GET
+    path:
+      - "{{BaseURL}}/{{token}}"
+    iterate-all: true
+    matchers:
+      - type: status
+        status:
+          - 200
+`
+
 // requestLog records the paths a test server was asked for.
 type requestLog struct {
 	mu    sync.Mutex
@@ -181,4 +217,37 @@ func TestFlowIteratesMultiValueExtract(t *testing.T) {
 
 	require.Equal(t, int32(3), hits.Load(), "the flow ran one request per extracted value")
 	require.Equal(t, []string{"/list", "/root=alpha", "/root=beta", "/root=gamma"}, requests.all())
+}
+
+// A request with iterate-all sends one request per value of a multi-value
+// extract, so the flow hands it the whole list: the list is what the request
+// iterates, and its first match alone would send one request.
+//
+//nolint:paralleltest // setup() fills a package-level executerOpts
+func TestFlowIterateAllSendsOneRequestPerValue(t *testing.T) {
+	setup()
+
+	requests := &requestLog{}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.add(r.URL.Path)
+		if r.URL.Path == "/list" {
+			_, _ = fmt.Fprint(w, "token=alpha token=beta token=gamma")
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	path := filepath.Join(t.TempDir(), "flow-iterate-all.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(flowIterateAllTemplate), 0o600))
+
+	template, err := templates.Parse(path, nil, executerOpts)
+	require.NoError(t, err)
+	require.NoError(t, template.Executer.Compile())
+
+	input := contextargs.NewWithInput(context.Background(), server.URL)
+	_, err = template.Executer.Execute(scan.NewScanContext(context.Background(), input))
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"/list", "/token=alpha", "/token=beta", "/token=gamma"}, requests.all(),
+		"the iterating request runs once per value of the extract")
 }

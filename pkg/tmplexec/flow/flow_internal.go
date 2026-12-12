@@ -57,7 +57,7 @@ func (f *FlowExecutor) requestExecutor(runtime *goja.Runtime, reqMap mapsutil.Ma
 					return false
 				}
 			}
-			err := req.ExecuteWithResults(inputItem, f.requestValues(), output.InternalEvent{}, f.protocolResultCallback(req, matcherStatus, opts))
+			err := req.ExecuteWithResults(inputItem, f.requestValues(req), output.InternalEvent{}, f.protocolResultCallback(req, matcherStatus, opts))
 			f.executions[req].Add(1)
 
 			if f.logUnresponsiveSkip(err) {
@@ -112,7 +112,7 @@ func (f *FlowExecutor) requestExecutor(runtime *goja.Runtime, reqMap mapsutil.Ma
 				return false
 			}
 		}
-		err := req.ExecuteWithResults(inputItem, f.requestValues(), output.InternalEvent{}, f.protocolResultCallback(req, matcherStatus, opts))
+		err := req.ExecuteWithResults(inputItem, f.requestValues(req), output.InternalEvent{}, f.protocolResultCallback(req, matcherStatus, opts))
 		f.executions[req].Add(1)
 
 		if f.logUnresponsiveSkip(err) {
