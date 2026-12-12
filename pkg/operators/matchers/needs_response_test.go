@@ -31,6 +31,14 @@ func TestNeedsResponseOnlyForRealResponseReads(t *testing.T) {
 			Type: MatcherTypeHolder{MatcherType: DSLMatcher},
 			DSL:  []string{`contains(body, 'response')`},
 		}, false},
+		{"dsl quoted marker reading the response", &Matcher{
+			Type: MatcherTypeHolder{MatcherType: DSLMatcher},
+			DSL:  []string{`'{{response}}' != ''`},
+		}, true},
+		{"dsl quoted marker that is not the response", &Matcher{
+			Type: MatcherTypeHolder{MatcherType: DSLMatcher},
+			DSL:  []string{`'{{host}}' != ''`},
+		}, false},
 		{"dsl variable that is not the response", &Matcher{
 			Type: MatcherTypeHolder{MatcherType: DSLMatcher},
 			DSL:  []string{`contains(all_headers, 'server')`},

@@ -274,7 +274,7 @@ func MentionsResponse(values ...[]string) bool {
 // once the expression is compiled and are the reason this is only a fallback.
 func DSLMentionsResponse(expressions []string) bool {
 	for _, expression := range expressions {
-		if mentionsResponseIdentifier(stripStringLiterals(expression)) {
+		if mentionsResponseIdentifier(WithoutStringLiterals(expression)) {
 			return true
 		}
 	}
@@ -323,33 +323,37 @@ func mentionsResponseIdentifier(expression string) bool {
 	return false
 }
 
-// stripStringLiterals removes the quoted parts of a DSL expression. They are data
-// for the expression, not variable names, so a word inside one says nothing about
-// what the expression reads.
-func stripStringLiterals(expression string) string {
+// WithoutStringLiterals returns the expression with its quoted parts removed.
+// They are data for the expression, not variable names, so a word inside one says
+// nothing about what the expression reads.
+//
+// A template marker inside a quoted part is kept: it is substituted before the
+// expression is evaluated, so `'{{response}}' != ''` does read the response
+// through its quoted operand. The http protocol's request-condition check strips
+// the same way, because a quoted `{{body_1}}` is a numbered response read.
+func WithoutStringLiterals(expression string) string {
 	var builder strings.Builder
-	builder.Grow(len(expression))
+	var quote byte
 
-	for index := 0; index < len(expression); {
+	for index := 0; index < len(expression); index++ {
 		char := expression[index]
-		if char != '\'' && char != '"' {
-			builder.WriteByte(char)
+		switch {
+		case quote == 0 && (char == '"' || char == '\'' || char == '`'):
+			quote = char
+		case quote != 0 && char == '\\' && quote != '`' && index+1 < len(expression):
 			index++
-			continue
-		}
-
-		quote := char
-		index++
-		for index < len(expression) {
-			if expression[index] == '\\' {
-				index += 2
+		case quote != 0 && char == quote:
+			quote = 0
+		case quote != 0 && char == '{' && strings.HasPrefix(expression[index:], marker.ParenthesisOpen):
+			end := strings.Index(expression[index:], marker.ParenthesisClose)
+			closing := strings.IndexByte(expression[index:], quote)
+			if end < 0 || (closing >= 0 && closing < end) {
 				continue
 			}
-			if expression[index] == quote {
-				index++
-				break
-			}
-			index++
+			builder.WriteString(expression[index : index+end+len(marker.ParenthesisClose)])
+			index += end + len(marker.ParenthesisClose) - 1
+		case quote == 0:
+			builder.WriteByte(char)
 		}
 	}
 
