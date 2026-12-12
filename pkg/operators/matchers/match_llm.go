@@ -50,7 +50,7 @@ var defaultVerdicts = []string{"yes", "no"}
 //
 // Confidence is a pointer so that a model which does not state one stays
 // distinguishable from a model that states 0: a missing number cannot meet a
-// floor, while a stated 0 meets the documented default floor of 0.
+// floor, while a stated 0 meets an explicit min-confidence of 0.
 type llmVerdict struct {
 	Verdict    string   `json:"verdict"`
 	Confidence *float64 `json:"confidence"`

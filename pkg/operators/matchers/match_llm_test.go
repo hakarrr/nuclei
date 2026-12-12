@@ -100,8 +100,8 @@ func TestMatchLLMTruncatesInput(t *testing.T) {
 }
 
 // A model that omits confidence states no number, so it cannot meet any floor,
-// including the documented default of 0: an answer carrying no confidence at all
-// must not produce findings.
+// including the default of 0.5: an answer carrying no confidence at all must
+// not produce findings.
 func TestMatchLLMRejectsVerdictWithoutConfidence(t *testing.T) {
 	m := llmMatcher("admin login form?")
 	m.SetLLMClient(&stubLLM{answer: `{"verdict":"yes"}`})
