@@ -3,7 +3,6 @@ package flow_test
 //nolint:depguard // No depguard rules are configured, so its default list allows only the standard library.
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,8 +44,7 @@ http:
 
 // A flow reads back a value it just set: the template object mirrors the
 // template context, so setting a value has to be visible in it at once, not
-// only from the next request on. On dev the object was refreshed after protocol
-// calls only, so the condition never held and the request never ran.
+// only from the next request on.
 //
 //nolint:paralleltest // setup() fills a package-level executerOpts
 func TestFlowReadsBackValueItJustSet(t *testing.T) {
@@ -60,7 +58,7 @@ func TestFlowReadsBackValueItJustSet(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	path := filepath.Join(t.TempDir(), "flow-set-then-read.yaml")
-	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, flowSetThenReadTemplate), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(flowSetThenReadTemplate), 0o600))
 
 	template, err := templates.Parse(path, nil, executerOpts)
 	require.NoError(t, err)
