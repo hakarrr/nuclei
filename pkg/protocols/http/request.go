@@ -1987,6 +1987,8 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 			Options: &options,
 		}
 		resp, err = request.sendWithRetryAfter(input.Context(), hostname, func() (*http.Response, error) {
+			// duration measures the answer, not the Retry-After wait before it
+			timeStart = time.Now()
 			// the body is built per attempt, so a resend sends the whole payload
 			// rather than the reader the refused attempt exhausted
 			attempt := *rawOpts
@@ -2110,6 +2112,8 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 				generatedRequest.request.WithContext(httpclientpool.WithRedirectBackoff(generatedRequest.request.Context(), request.options.HostBackoffWait))
 			}
 			resp, err = request.sendWithRetryAfter(generatedRequest.request.Context(), backoffKey, func() (*http.Response, error) {
+				// duration measures the answer, not the Retry-After wait before it
+				timeStart = time.Now()
 				// a resend sends the payload again, not the tail the refused
 				// attempt left unread
 				rewindRequestBody(generatedRequest.request)

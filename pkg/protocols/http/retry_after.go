@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/projectdiscovery/gologger"
@@ -60,7 +61,7 @@ func (request *Request) sendWithRetryAfter(ctx context.Context, key string, send
 	if request.options != nil && request.options.Options != nil {
 		budget = request.options.Options.Retries
 	}
-	for sent := 0; sent < budget; sent++ {
+	for range budget {
 		wait, ok := resendAfter(resp)
 		if !ok {
 			return resp, nil
@@ -70,14 +71,18 @@ func (request *Request) sendWithRetryAfter(ctx context.Context, key string, send
 		drainAndClose(resp)
 		if !waitFor(ctx, wait) {
 			// The scan is stopping. Report the answer the host gave rather
-			// than an error the template would read as a failed request; its
-			// body was drained above, so only the status reaches the template.
+			// than an error the template would read as a failed request. The
+			// body was drained above, and a drained body reads back as an
+			// error, so hand back an empty one: only the status reaches the
+			// template either way.
+			resp.Body = io.NopCloser(strings.NewReader(""))
 			return resp, nil
 		}
 		// The resend is another request to the host, so it takes its place in
-		// the pacing the host has already earned instead of jumping ahead of
-		// the requests queued behind it.
-		if err := request.waitHostBackoff(ctx, key); err != nil {
+		// the pacing the host has already earned and in the configured rate
+		// limit, instead of jumping ahead of the requests queued behind it.
+		if err := request.rateLimitTake(ctx, key); err != nil {
+			resp.Body = io.NopCloser(strings.NewReader(""))
 			return resp, nil
 		}
 		resp, err = send()
