@@ -202,26 +202,6 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 		return errkit.New("refusing to execute unverified code template; sign it (-sign) or run a verified template")
 	}
 
-	// Both the template source and the input are written to a temporary file for
-	// this run and removed when it ends. Keeping the template source for the life
-	// of the request left its file behind for every compiled template, and no
-	// path ever removed it.
-	src, err := gozero.NewSourceWithString(request.Source, request.Pattern, request.options.TemporaryDirectory)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		// gozero closes this descriptor before it runs the source
-		// (EarlyCloseFileDescriptor), and its Cleanup stops at that failed Close
-		// without removing the file, so both steps are done here. Close is a
-		// no-op when gozero already closed it, and a run that never reached the
-		// engine still releases the descriptor.
-		_ = src.Close()
-		if removeErr := os.Remove(src.Filename); removeErr != nil && !os.IsNotExist(removeErr) {
-			gologger.Warning().Msgf("could not remove code source %s: %s\n", src.Filename, removeErr)
-		}
-	}()
-
 	metaSrc, err := gozero.NewSourceWithString(input.MetaInput.Input, "", request.options.TemporaryDirectory)
 	if err != nil {
 		return err
@@ -295,6 +275,24 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 			gologger.Debug().Msgf("[%s] Precondition for request was satisfied\n", request.TemplateID)
 		}
 	}
+
+	// The template source and the input are written to a temporary file for this
+	// run and removed when it ends.
+	src, err := gozero.NewSourceWithString(request.Source, request.Pattern, request.options.TemporaryDirectory)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// gozero closes this descriptor before it runs the source
+		// (EarlyCloseFileDescriptor), and its Cleanup stops at that failed Close
+		// without removing the file, so both steps are done here. Close is a
+		// no-op when gozero already closed it, and a run that never reached the
+		// engine still releases the descriptor.
+		_ = src.Close()
+		if removeErr := os.Remove(src.Filename); removeErr != nil && !os.IsNotExist(removeErr) {
+			gologger.Warning().Msgf("could not remove code source %s: %s\n", src.Filename, removeErr)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeoutCause(input.Context(), request.options.Options.GetTimeouts().CodeExecutionTimeout, ErrCodeExecutionDeadline)
 	defer cancel()

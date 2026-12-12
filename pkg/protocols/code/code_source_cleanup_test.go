@@ -14,13 +14,9 @@ import (
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/contextargs"
 )
 
-// TestCodeProtocolReleasesItsSourceFile pins the temporary file gozero creates
-// for a code request's source.
-//
-// Compile writes the source to a temp file and keeps it for the life of the
-// request, but nothing ever closes or removes it: the input source of each run
-// is cleaned up, the template source is not. Every compiled code template
-// therefore holds an open descriptor and leaves its source on disk.
+// TestCodeProtocolReleasesItsSourceFile checks that compiling a code request
+// and running it twice leaves nothing in the temporary directory: neither the
+// template source nor the input of a run may outlive that run.
 func TestCodeProtocolReleasesItsSourceFile(t *testing.T) {
 	options := testutils.DefaultOptions.Copy()
 	options.EnableCodeTemplates = true
