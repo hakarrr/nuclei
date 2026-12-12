@@ -190,8 +190,9 @@ func (c *Client) Do(msg *dns.Msg) (*dns.Msg, error) {
 	// a configuration that does not set a retry count still sends the query once
 	attempts := max(c.retries, 1)
 	for i := 0; i < attempts; i++ {
-		// the counter starts at zero, so the first attempt queries the first
-		// resolver of the list and the retries move on through it
+		// queries share the counter and take turns across the resolvers, and a
+		// query's retries move on through the list; starting at zero sends a
+		// client's first query to the first resolver
 		index := atomic.AddUint32(&c.index, 1) - 1
 		r := c.resolvers[index%uint32(len(c.resolvers))]
 		if r.url != "" {

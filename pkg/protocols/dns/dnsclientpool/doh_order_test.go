@@ -7,9 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A resolver list is tried in order: the first resolver answers the query and
-// the later ones serve the retries, so a template that sets retries: 1 still
-// uses the resolver it listed first.
+// A client's first query starts at the first resolver of the list: the queries
+// of a client share a counter and take turns across the resolvers, so the first
+// query of a fresh client goes to the resolver listed first, and a template that
+// sets retries: 1 still uses it.
 func TestDohResolverListStartsWithTheFirstResolver(t *testing.T) {
 	var firstHits, secondHits atomic.Int32
 	first := newDohServer(t, &firstHits)
