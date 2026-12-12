@@ -49,10 +49,12 @@ func (f *FlowExecutor) requestExecutor(runtime *goja.Runtime, reqMap mapsutil.Ma
 				return matcherStatus.Load()
 			}
 			req := f.allProtocols[opts.protoName][index]
-			err := f.runner.Run(f.ctx, req, f.requestValues(), f.protocolResultCallback(req, matcherStatus, opts))
+			err := f.runner.Run(f.ctx, req, output.InternalEvent(f.options.GetTemplateCtx(f.ctx.Input.MetaInput).GetAll()), f.protocolResultCallback(req, matcherStatus, opts))
 			if errors.Is(err, utils.ErrNoInput) {
 				// this block has nothing to send for this target; the requests
-				// after it still run
+				// after it still run, and the scan still records the block it
+				// could not run, as it did when this ended the flow
+				f.ctx.LogError(fmt.Errorf("failed to transform input for protocol %s", req.Type()))
 				continue
 			}
 
@@ -100,10 +102,12 @@ func (f *FlowExecutor) requestExecutor(runtime *goja.Runtime, reqMap mapsutil.Ma
 			}
 			return matcherStatus.Load()
 		}
-		err := f.runner.Run(f.ctx, req, f.requestValues(), f.protocolResultCallback(req, matcherStatus, opts))
+		err := f.runner.Run(f.ctx, req, output.InternalEvent(f.options.GetTemplateCtx(f.ctx.Input.MetaInput).GetAll()), f.protocolResultCallback(req, matcherStatus, opts))
 		if errors.Is(err, utils.ErrNoInput) {
 			// this block has nothing to send for this target; the next id still
-			// runs
+			// runs, and the scan still records the block it could not run, as it
+			// did when this ended the flow
+			f.ctx.LogError(fmt.Errorf("failed to transform input for protocol %s", req.Type()))
 			continue
 		}
 
@@ -160,13 +164,10 @@ func (f *FlowExecutor) protocolResultCallback(req protocols.Request, matcherStat
 				}
 				if len(result.OperatorsResult.DynamicValues) > 0 {
 					for k, v := range result.OperatorsResult.DynamicValues {
-						// the key is tracked either way: a request renders a
-						// single value, and for a list requestValues takes the
-						// first match while the context keeps the list for the
-						// script to iterate
-						f.addFlattenKey(k)
 						// if length of v is 1 then remove slice and convert it to single value
 						if len(v) == 1 {
+							// add it to flatten keys list so it will be flattened to a string later
+							f.addFlattenKey(k)
 							// flatten and convert it to string
 							f.options.GetTemplateCtx(f.ctx.Input.MetaInput).Set(k, v[0])
 						} else {
