@@ -106,8 +106,8 @@ func (i *Instance) Run(ctx *contextargs.Context, actions []*Action, payloads map
 		return nil, nil, err
 	}
 
-	// the request's own user agent wins over the browser-wide default set from
-	// -H: a template names its user agent for its own requests, not for the scan
+	// a template's own user agent wins over the browser-wide one; the request
+	// leaves it empty when -H set the agent, so -H still wins
 	userAgent := options.UserAgent
 	if userAgent == "" {
 		userAgent = i.browser.customAgent

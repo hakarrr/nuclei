@@ -109,15 +109,17 @@ func TestHeadlessUserAgentIsPerTemplate(t *testing.T) {
 	runHeadless(t, headlessRequest(t, browser, options, userAgent.UserAgentHolder{Value: userAgent.Custom}, "agent-b"), server.URL+"/second")
 	require.Equal(t, "agent-b", userAgentFor(t, seen, "/second"), "the second template ran with the first template's user agent")
 
-	// a template that names no user agent keeps the browser default, not the
-	// previous template's
+	// a template with the default setting names no user agent of its own, so
+	// with no -H and no random template seeding the browser the page keeps the
+	// browser's own agent
 	runHeadless(t, headlessRequest(t, browser, options, userAgent.UserAgentHolder{Value: userAgent.Default}, ""), server.URL+"/default")
 	defaultAgent := userAgentFor(t, seen, "/default")
 	require.NotEqual(t, "agent-a", defaultAgent, "the default template inherited the previous user agent")
 	require.NotEqual(t, "agent-b", defaultAgent, "the default template inherited the previous user agent")
 	require.True(t, strings.Contains(defaultAgent, "Chrome") || strings.Contains(defaultAgent, "chrome"), "expected the browser's own user agent, got %q", defaultAgent)
 
-	// and a template that turns the user agent off must not inherit one either
+	// a template that turns the user agent off sends the empty agent it asks
+	// for, not the one of a template that ran before it
 	runHeadless(t, headlessRequest(t, browser, options, userAgent.UserAgentHolder{Value: userAgent.Off}, ""), server.URL+"/off")
 	require.NotContains(t, []string{"agent-a", "agent-b"}, userAgentFor(t, seen, "/off"), "the off template inherited a previous user agent")
 }

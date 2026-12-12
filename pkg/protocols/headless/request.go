@@ -153,7 +153,7 @@ func (request *Request) executeRequestWithPayloads(input *contextargs.Context, p
 	switch {
 	case request.options.Browser.HasHeaderUserAgent():
 		// -H decided for the whole scan, so nothing a template says replaces it
-	case request.UserAgent.Value == useragent.Custom:
+	case request.UserAgent.Value == useragent.Custom, request.UserAgent.Value == useragent.Off:
 		requestAgent = request.compiledUserAgent
 	case request.options.Browser.UserAgent() == "":
 		request.options.Browser.SetUserAgent(request.compiledUserAgent)
