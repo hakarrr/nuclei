@@ -94,8 +94,8 @@ func (request *Request) Compile(options *protocols.ExecutorOptions) error {
 
 	// A declared sandbox is the isolation the template asked for, so a partial
 	// one is refused rather than dropped: gozero's docker sandbox needs both an
-	// image and a working directory, and useSandbox() asks only for the image,
-	// so a sandbox without one used to run the source directly on the host.
+	// image and a working directory, and a request with either one missing
+	// would otherwise run its source directly on the host.
 	if request.Sandbox != nil {
 		if request.Sandbox.Image == "" {
 			return errkit.New("code request sandbox.image is required: a sandbox without an image would run on the host")
@@ -575,8 +575,11 @@ func (r *Request) UpdateOptions(opts *protocols.ExecutorOptions) {
 	r.options.ApplyNewEngineOptions(opts)
 }
 
+// useSandbox reports whether the request runs its source in a sandbox. Compile
+// refuses a sandbox without an image or a working directory, so a declared
+// sandbox is always a complete one here.
 func (r *Request) useSandbox() bool {
-	return r.Sandbox != nil && r.Sandbox.Image != ""
+	return r.Sandbox != nil
 }
 
 // proxyEnvNames are the variables common HTTP clients (curl, python, go,
