@@ -112,9 +112,9 @@ func (l *requestLog) all() []string {
 }
 
 // A request renders a name an extractor produced more than once as its first
-// match, the way the multiprotocol engine hands it over. On dev the flow engine
-// handed the request the whole list, so the second request went to a path
-// holding "[token=alpha token=beta]".
+// match, the way the multiprotocol engine hands it over. Handed the whole
+// list, the second request would go to a path holding
+// "[token=alpha token=beta]".
 //
 //nolint:paralleltest // setup() fills a package-level executerOpts
 func TestFlowRendersFirstValueOfMultiValueExtract(t *testing.T) {
