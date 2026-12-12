@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -543,6 +544,13 @@ func (store *Store) LoadTemplateTags() (map[string]int, error) {
 }
 
 // LoadTemplatesOnlyMetadata loads only the metadata of the templates
+// comparePaths orders two paths by their slash form: the separator sorts
+// differently on Windows, so comparing the native form would keep a different
+// file when two share a template ID.
+func comparePaths(a, b string) int {
+	return strings.Compare(filepath.ToSlash(a), filepath.ToSlash(b))
+}
+
 func (store *Store) LoadTemplatesOnlyMetadata() error {
 	defer store.saveMetadataIndexOnce()
 
@@ -617,10 +625,9 @@ func (store *Store) LoadTemplatesOnlyMetadata() error {
 	isListOrDisplay := store.config.ExecutorOptions.Options.TemplateList ||
 		store.config.ExecutorOptions.Options.TemplateDisplay
 
-	// The listing is user-facing, so it is emitted in path order: two runs print
-	// the same list, and when two files share a template ID the first in path
-	// order is the one kept.
-	for _, templatePath := range slices.Sorted(maps.Keys(validPaths)) {
+	// Path order decides which file is kept when two share a template ID, so
+	// the kept file doesn't depend on map iteration order.
+	for _, templatePath := range slices.SortedFunc(maps.Keys(validPaths), comparePaths) {
 		template, _, _ := templatesCache.Has(templatePath)
 		if template == nil {
 			continue
@@ -1051,7 +1058,7 @@ func (store *Store) LoadTemplatesWithTags(templatesList, tags []string) ([]*temp
 	wgLoadTemplates.Wait()
 
 	sort.SliceStable(loadedTemplates.Slice, func(i, j int) bool {
-		return loadedTemplates.Slice[i].Path < loadedTemplates.Slice[j].Path
+		return comparePaths(loadedTemplates.Slice[i].Path, loadedTemplates.Slice[j].Path) < 0
 	})
 
 	// Templates are deduplicated by ID here rather than as they load: the load

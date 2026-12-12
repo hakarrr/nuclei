@@ -1320,16 +1320,13 @@ http:
 `
 
 func loadedTemplatePaths(store *Store) []string {
-	paths := make([]string, 0, len(store.Templates()))
-	for _, template := range store.Templates() {
-		paths = append(paths, template.Path)
-	}
-	return paths
+	return pathsOf(store.Templates())
 }
 
-// TestLoadTemplatesOnlyMetadataListsTemplatesInPathOrder covers -tl / -td:
-// the templates were collected in a map and listed in map iteration order, so
-// every run printed them in a different order.
+// TestLoadTemplatesOnlyMetadataListsTemplatesInPathOrder covers -tl / -td: the
+// listing is emitted in path order, and when two files share a template ID the
+// first in path order is the one kept, so neither depends on map iteration
+// order.
 func TestLoadTemplatesOnlyMetadataListsTemplatesInPathOrder(t *testing.T) {
 	dir := t.TempDir()
 	var written []string
