@@ -244,6 +244,134 @@ func subValueServer(t *testing.T) (*httptest.Server, func() []string) {
 	}
 }
 
+// A value extracted by a matcher subtemplate belongs to the workflow like the
+// value of any other template in it: the documentation says any named extractor
+// from one template can be accessed in another. The subtemplate runs on a copy
+// of the step input and the copy was dropped when it returned, so the template
+// after the step was dropped with "unresolved variables found: subtoken".
+//
+//nolint:paralleltest // testutils.Init state is shared
+func TestWorkflowSubtemplateExtractsReachTheNextStep(t *testing.T) {
+	options := testutils.DefaultOptions.Copy()
+	testutils.Init(options)
+
+	server, requestedPaths := subValueServer(t)
+
+	dir := t.TempDir()
+	step, stepOptions := newWorkflowStepExecuter(t, options, dir, "sub-matcher-step", matcherStepSource)
+	subtemplate, _ := newWorkflowStepExecuter(t, options, dir, "sub-extracting", subtemplateExtractingSource)
+	using, _ := newWorkflowStepExecuter(t, options, dir, "sub-using", usingSource("sub-using", "subtoken"))
+
+	matcher := &workflows.Matcher{
+		Name:         stringslice.New([]string{"ok-matcher"}),
+		Subtemplates: []*workflows.WorkflowTemplate{{Executers: []*workflows.ProtocolExecuterPair{subtemplate}}},
+	}
+	require.NoError(t, matcher.Compile())
+
+	workflow := &workflows.Workflow{
+		Options: stepOptions,
+		Workflows: []*workflows.WorkflowTemplate{
+			{Executers: []*workflows.ProtocolExecuterPair{step}, Matchers: []*workflows.Matcher{matcher}},
+			{Executers: []*workflows.ProtocolExecuterPair{using}},
+		},
+	}
+
+	engine := &Engine{}
+	input := contextargs.NewWithInput(context.Background(), server.URL)
+	ctx := scan.NewScanContext(context.Background(), input)
+	require.True(t, engine.executeWorkflow(ctx, workflow), "the last step matched on the value the subtemplate extracted")
+	require.Contains(t, requestedPaths(), "/use-token=abc",
+		"the step after the subtemplate sends its request with the value the subtemplate extracted")
+}
+
+// A subtemplate writes into its own copy of the input, so a name the workflow
+// already holds keeps the workflow's value: a subtemplate cannot rewrite a
+// variable that the steps before it produced.
+//
+//nolint:paralleltest // testutils.Init state is shared
+func TestWorkflowSubtemplateDoesNotReplaceAParentValue(t *testing.T) {
+	options := testutils.DefaultOptions.Copy()
+	testutils.Init(options)
+
+	server, requestedPaths := subValueServer(t)
+
+	dir := t.TempDir()
+	parent, stepOptions := newWorkflowStepExecuter(t, options, dir, "sub-parent-extracting", parentExtractingSource)
+	step, _ := newWorkflowStepExecuter(t, options, dir, "sub-matcher-step", matcherStepSource)
+	subtemplate, _ := newWorkflowStepExecuter(t, options, dir, "sub-overwriting", overwritingSubtemplateSource)
+	using, _ := newWorkflowStepExecuter(t, options, dir, "sub-using-shared", usingSource("sub-using-shared", "shared"))
+
+	matcher := &workflows.Matcher{
+		Name:         stringslice.New([]string{"ok-matcher"}),
+		Subtemplates: []*workflows.WorkflowTemplate{{Executers: []*workflows.ProtocolExecuterPair{subtemplate}}},
+	}
+	require.NoError(t, matcher.Compile())
+
+	workflow := &workflows.Workflow{
+		Options: stepOptions,
+		Workflows: []*workflows.WorkflowTemplate{
+			{Executers: []*workflows.ProtocolExecuterPair{parent}},
+			{Executers: []*workflows.ProtocolExecuterPair{step}, Matchers: []*workflows.Matcher{matcher}},
+			{Executers: []*workflows.ProtocolExecuterPair{using}},
+		},
+	}
+
+	engine := &Engine{}
+	input := contextargs.NewWithInput(context.Background(), server.URL)
+	ctx := scan.NewScanContext(context.Background(), input)
+	require.True(t, engine.executeWorkflow(ctx, workflow), "the last step matched")
+
+	paths := requestedPaths()
+	require.Contains(t, paths, "/use-shared=first", "the workflow keeps the value its own step extracted")
+	require.NotContains(t, paths, "/use-shared=second", "the subtemplate does not replace the workflow's value")
+}
+
+// Subtemplates of one step run in parallel on their own copy of the input, so
+// neither sees the value the other extracted: the fork is a snapshot taken
+// before either runs.
+//
+//nolint:paralleltest // testutils.Init state is shared
+func TestWorkflowParallelSubtemplatesDoNotSeeEachOther(t *testing.T) {
+	options := testutils.DefaultOptions.Copy()
+	testutils.Init(options)
+
+	server, requestedPaths := subValueServer(t)
+
+	dir := t.TempDir()
+	step, stepOptions := newWorkflowStepExecuter(t, options, dir, "sub-matcher-step", matcherStepSource)
+	siblingA, _ := newWorkflowStepExecuter(t, options, dir, "sub-sibling-a", siblingASource)
+	siblingB, _ := newWorkflowStepExecuter(t, options, dir, "sub-sibling-b", siblingBSource)
+
+	matcher := &workflows.Matcher{
+		Name: stringslice.New([]string{"ok-matcher"}),
+		Subtemplates: []*workflows.WorkflowTemplate{
+			{Executers: []*workflows.ProtocolExecuterPair{siblingA}},
+			{Executers: []*workflows.ProtocolExecuterPair{siblingB}},
+		},
+	}
+	require.NoError(t, matcher.Compile())
+
+	workflow := &workflows.Workflow{
+		Options: stepOptions,
+		Workflows: []*workflows.WorkflowTemplate{
+			{Executers: []*workflows.ProtocolExecuterPair{step}, Matchers: []*workflows.Matcher{matcher}},
+		},
+	}
+
+	engine := &Engine{}
+	input := contextargs.NewWithInput(context.Background(), server.URL)
+	ctx := scan.NewScanContext(context.Background(), input)
+	engine.executeWorkflow(ctx, workflow)
+
+	paths := requestedPaths()
+	require.Contains(t, paths, "/sib-a")
+	require.Contains(t, paths, "/sib-b")
+	for _, path := range paths {
+		require.NotContains(t, path, "/sib-a-sees-", "a sibling does not see the value the other sibling extracted")
+		require.NotContains(t, path, "/sib-b-sees-", "a sibling does not see the value the other sibling extracted")
+	}
+}
+
 const nestedStepSource = `id: sub-nested-step
 
 info:

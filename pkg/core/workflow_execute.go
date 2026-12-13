@@ -65,6 +65,23 @@ func (e *Engine) executeWorkflow(ctx *scan.ScanContext, w *workflows.Workflow) b
 	return results.Load()
 }
 
+// carryBackForkValues hands the values a subtemplate created back to the
+// workflow input, so a template further along the workflow can reference them
+// the way the documentation describes.
+//
+// A fork gets its own copy of the input so parallel subtemplates cannot
+// overwrite each other's variables (#5598), so only the names the fork did not
+// inherit cross back: a name the parent already holds keeps the parent's
+// value, and a value a sibling created is never visible to another sibling.
+func carryBackForkValues(shared *contextargs.Context, fork *contextargs.Context, inherited map[string]interface{}) {
+	for key, value := range fork.GetAll() {
+		if _, ok := inherited[key]; ok {
+			continue
+		}
+		shared.Set(key, value)
+	}
+}
+
 // slotRelease returns a func that gives back one swg slot. It is safe to call
 // from several goroutines and several times; only the first call releases.
 func slotRelease(swg *syncutil.AdaptiveWaitGroup) func() {
@@ -184,15 +201,20 @@ func (e *Engine) runWorkflowStep(
 						pending.Add(1)
 						children.Add(1)
 
+						// clone the Input before any sibling runs so that parallel
+						// executions start from the same values and cannot overwrite
+						// the shared variables of each other
+						subCtx := scan.NewScanContext(ctx.Context(), ctx.Input.Clone())
+						inherited := ctx.Input.GetAll()
+
 						go func(subtemplate *workflows.WorkflowTemplate) {
 							defer pending.Done()
 							defer children.Done()
 							release := slotRelease(swg)
 							defer release()
 
-							subCtx := scan.NewScanContext(ctx.Context(), ctx.Input.Clone())
-
 							stepErr := e.runWorkflowStep(subtemplate, subCtx, results, swg, pending, release)
+							carryBackForkValues(ctx.Input, subCtx.Input, inherited)
 							if stepErr != nil {
 								gologger.Warning().Msgf(workflowStepExecutionError, subtemplate.Template, stepErr)
 							}
@@ -225,15 +247,19 @@ func (e *Engine) runWorkflowStep(
 			pending.Add(1)
 			children.Add(1)
 
+			// the fork is taken before any sibling runs, so every sibling starts
+			// from the same input and none sees another's values
+			subCtx := scan.NewScanContext(ctx.Context(), ctx.Input.Clone())
+			inherited := ctx.Input.GetAll()
+
 			go func(template *workflows.WorkflowTemplate) {
 				defer pending.Done()
 				defer children.Done()
 				release := slotRelease(swg)
 				defer release()
 
-				subCtx := scan.NewScanContext(ctx.Context(), ctx.Input.Clone())
-
 				stepErr := e.runWorkflowStep(template, subCtx, results, swg, pending, release)
+				carryBackForkValues(ctx.Input, subCtx.Input, inherited)
 				if stepErr != nil {
 					gologger.Warning().Msgf(workflowStepExecutionError, template.Template, stepErr)
 				}
