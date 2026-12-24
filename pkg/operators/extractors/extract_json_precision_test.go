@@ -1,6 +1,7 @@
 package extractors
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,10 @@ func TestExtractJSONKeepsIntegersExact(t *testing.T) {
 		{"id next to an overflowing exponent", `{"v":1e400,"id":741234567890123456}`, ".id", []string{"741234567890123456"}},
 		{"composite result carrying an overflowing exponent", `{"v":1e400}`, ".", nil},
 		{"array result carrying an overflowing exponent", `{"v":[1e400]}`, ".v", nil},
+		{"integer at the length bound", `{"v":1` + strings.Repeat("0", 1023) + `}`, ".v", []string{"1" + strings.Repeat("0", 1023)}},
+		{"integer past the length bound", `{"v":1` + strings.Repeat("0", 1024) + `,"id":"x"}`, ".id", nil},
+		{"nested negative integer past the length bound", `{"a":[{"v":-1` + strings.Repeat("0", 1024) + `}],"id":"x"}`, ".id", nil},
+		{"long decimal is not an integer", `{"v":1.` + strings.Repeat("0", 2000) + `,"id":"x"}`, ".id", []string{"x"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

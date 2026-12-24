@@ -206,6 +206,14 @@ func (e *Extractor) ExtractJSON(corpus string) map[string]struct{} {
 	if err := json.UnmarshalUseNumber([]byte(corpus), &jsonObj); err != nil {
 		return results
 	}
+	// gojq parses an integer that does not fit an int with big.Int, in time
+	// quadratic in its length, so a response carrying one integer of millions
+	// of digits would hold the CPU for seconds. No integer that long fits a
+	// float64 either, so such a document extracted nothing before and still
+	// extracts nothing.
+	if hasLongInteger(jsonObj) {
+		return results
+	}
 
 	for _, k := range e.jsonCompiled {
 		iter := k.Run(jsonObj)
@@ -381,6 +389,32 @@ func xmlHasAttr(n *xmlquery.Node, name string) bool {
 	for _, attr := range n.Attr {
 		if attr.Name.Local == local && attr.Name.Space == space {
 			return true
+		}
+	}
+	return false
+}
+
+// maxJSONIntegerLength bounds the length of an integer literal handed to gojq.
+// It is well above the 309 digits of the largest float64.
+const maxJSONIntegerLength = 1024
+
+// hasLongInteger reports whether a decoded document holds an integer literal
+// longer than maxJSONIntegerLength, directly or inside a map or a slice.
+func hasLongInteger(value interface{}) bool {
+	switch typed := value.(type) {
+	case json.Number:
+		return len(typed) > maxJSONIntegerLength && !strings.ContainsAny(string(typed), ".eE")
+	case map[string]interface{}:
+		for _, item := range typed {
+			if hasLongInteger(item) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, item := range typed {
+			if hasLongInteger(item) {
+				return true
+			}
 		}
 	}
 	return false
