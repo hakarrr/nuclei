@@ -465,6 +465,10 @@ func TestSharedResponsesKeepDistinctExplicitUserAgents(t *testing.T) {
 	require.Equal(t, "ua:"+useragent.UserAgents[0].Raw, first)
 	require.Equal(t, "ua:"+useragent.UserAgents[1].Raw, second)
 	require.Equal(t, int32(2), hits.Load(), "each distinct User-Agent has to reach the server")
+
+	third := sharedGet(t, transport, http.MethodGet, server.URL+"/a", "three", http.Header{"User-Agent": {useragent.UserAgents[1].Raw}})
+	require.Equal(t, second, third)
+	require.Equal(t, int32(2), hits.Load(), "the same explicit User-Agent still shares a response")
 }
 
 // TestSharedResponsesKeepAReplacedPickedUserAgent covers the marker being
