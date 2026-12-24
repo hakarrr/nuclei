@@ -457,7 +457,27 @@ func classifyExpression(data string, base map[string]interface{}) (isExpr, parse
 			return true, true
 		}
 	}
+	// A helper-free expression such as 'http://' + '{{hostname}}' reads the
+	// value through a quoted placeholder even though govaluate sees only a
+	// literal. A placeholder whose key is given is therefore an expression.
+	if hasQuotedPlaceholder(data, base) {
+		return true, true
+	}
 	return false, true
+}
+
+// hasQuotedPlaceholder reports whether expression holds a quoted placeholder
+// whose key is in base, the syntax replaceStringPlaceholders resolves.
+func hasQuotedPlaceholder(expression string, base map[string]interface{}) bool {
+	found := false
+	walkStringPlaceholders(expression, func(key string, start, end int, quote byte) bool {
+		if _, ok := base[key]; ok {
+			found = true
+			return true
+		}
+		return false
+	})
+	return found
 }
 
 // unresolvedVarMarkers returns concatenated {{...}} markers found in the
