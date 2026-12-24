@@ -265,3 +265,33 @@ func TestHighlightColoursTheSuffixAfterAnOverlap(t *testing.T) {
 	require.Contains(t, got, "\x1b[32ma\x1b[0m\x1b[32mb\x1b[0m\x1b[32ma\x1b[0m\x1b[32mb\x1b[0m", "the suffix after the overlap is coloured in the ASCII column")
 	require.Contains(t, got, "\x1b[32m61\x1b[0m  \x1b[32m62\x1b[0m", "the suffix after the overlap is coloured in the hex column")
 }
+
+// A regex matcher with match-all or an AND condition returns every
+// occurrence, so the same string arrives many times. Each string is searched
+// once only: otherwise every copy finds every overlapping occurrence again and
+// the work grows with the square of the response.
+func TestHighlightSearchesARepeatedMatchOnce(t *testing.T) {
+	op := &operators.Result{Matches: map[string][]string{"r": {"ab", "ab", "cd"}, "s": {"ab"}}}
+	require.ElementsMatch(t, []string{"ab", "cd"}, getSortedMatches(op))
+
+	body := strings.Repeat("0", 64*1024)
+	repeated := make([]string, len(body)/32)
+	for i := range repeated {
+		repeated[i] = strings.Repeat("0", 32)
+	}
+	op = &operators.Result{Matches: map[string][]string{"r": repeated}}
+	dump := hex.Dump([]byte(body[:2048]))
+
+	type results struct{ plain, hexDump string }
+	done := make(chan results, 1)
+	go func() {
+		done <- results{Highlight(op, body, false, false), Highlight(op, dump, false, true)}
+	}()
+	select {
+	case got := <-done:
+		require.Equal(t, addColor(body), got.plain)
+		require.Equal(t, dump, stripEscapeSequences(got.hexDump))
+	case <-time.After(5 * time.Second):
+		t.Fatal("Highlight is quadratic in the copies of a repeated match")
+	}
+}

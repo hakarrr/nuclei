@@ -96,12 +96,21 @@ func highlightASCII(matches []string, response string) string {
 
 func getSortedMatches(operatorResult *operators.Result) []string {
 	sortedMatches := make([]string, 0, len(operatorResult.Matches))
+	seen := make(map[string]struct{})
 	for _, matches := range operatorResult.Matches {
 		for _, match := range matches {
 			// An empty match would match at every position and colour nothing.
-			if match != "" {
-				sortedMatches = append(sortedMatches, match)
+			if match == "" {
+				continue
 			}
+			// A regex matcher returns every occurrence, so the same string can
+			// come many times; each copy would search the whole response again
+			// and add the same spans, which is quadratic in the response size.
+			if _, ok := seen[match]; ok {
+				continue
+			}
+			seen[match] = struct{}{}
+			sortedMatches = append(sortedMatches, match)
 		}
 	}
 
