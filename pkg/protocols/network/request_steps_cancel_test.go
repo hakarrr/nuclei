@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/projectdiscovery/nuclei/v3/internal/tests/testutils"
+	"github.com/projectdiscovery/nuclei/v3/pkg/operators"
+	"github.com/projectdiscovery/nuclei/v3/pkg/operators/matchers"
 	"github.com/projectdiscovery/nuclei/v3/pkg/output"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/contextargs"
 	"github.com/projectdiscovery/nuclei/v3/pkg/protocols/common/protocolinit"
@@ -71,18 +73,30 @@ func TestCanceledScanStopsBetweenSteps(t *testing.T) {
 			{Data: "one", Read: 3, Name: "first"},
 			{Data: "two", Read: 3, Name: "second"},
 		},
+		Operators: operators.Operators{Matchers: []*matchers.Matcher{{
+			Part:  "raw",
+			Type:  matchers.MatcherTypeHolder{MatcherType: matchers.WordsMatcher},
+			Words: []string{"abc"},
+		}}},
 	}
 	require.NoError(t, request.Compile(executerOpts))
 	progress := countRequests(request)
 
 	input := contextargs.NewWithInput(ctx, listener.Addr().String())
 	start := time.Now()
-	err = request.ExecuteWithResults(input, nil, nil, func(*output.InternalWrappedEvent) {})
+	var matched bool
+	err = request.ExecuteWithResults(input, nil, nil, func(event *output.InternalWrappedEvent) {
+		if event != nil && event.OperatorsResult != nil && event.OperatorsResult.Matched {
+			matched = true
+		}
+	})
 	elapsed := time.Since(start)
 
 	require.ErrorIs(t, err, context.Canceled, "the request reported a read failure instead of the cancellation")
 	require.Less(t, elapsed, 2*time.Second, "the request kept sending its steps after the scan was cancelled")
 	require.EqualValues(t, 1, progress.requests.Load(), "a skipped request is a processed request")
+	require.EqualValues(t, 0, progress.errors.Load(), "a cancellation is not a failed request")
+	require.True(t, matched, "the answer of the step in flight did not reach the matchers")
 
 	select {
 	case step := <-received:
