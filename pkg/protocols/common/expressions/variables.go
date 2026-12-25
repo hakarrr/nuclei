@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/projectdiscovery/govaluate"
 	"github.com/projectdiscovery/nuclei/v3/pkg/operators/common/dsl"
@@ -1175,21 +1176,53 @@ func scanSectionMarkers(data string, braceSpans []markerSpan, known func(string)
 
 			continue
 		}
-		markers = append(markers, foundMarker{
-			pos:  delimiters[open].origin,
-			name: decoded[delimiters[open].pos+len("§") : delimiters[index].pos],
-		})
+		// Prose such as "§ 5 und § 6" pairs two section signs around text with
+		// spaces at its ends. A name a template declares does not hold them, so
+		// the pair is text the request carries, not a marker. A sign followed
+		// by a space opens no marker, so the next one may still open one.
+		name := decoded[delimiters[open].pos+len("§") : delimiters[index].pos]
+		if isPaddedSectionText(name) {
+			if startsWithSpace(name) {
+				open = index
+			} else {
+				open = -1
+			}
+
+			continue
+		}
+		markers = append(markers, foundMarker{pos: delimiters[open].origin, name: name})
 		open = -1
 	}
 
 	// An opener left without a closer is not a marker of its own, unless the
 	// delimiter that would have closed it went to a name the caller knows: the
 	// text the request carries starts a marker there and never ends it.
-	if name, ok := cut[open]; ok && name != "" && name == strings.TrimSpace(name) {
+	if name, ok := cut[open]; ok && name != "" && !isPaddedSectionText(name) {
 		leftBehind = append(leftBehind, foundMarker{pos: delimiters[open].origin, name: name})
 	}
 
 	return markers, leftBehind
+}
+
+// isPaddedSectionText reports whether the text between two section signs starts
+// or ends with a space, written as is or URL-encoded as + or %20. Such text is
+// prose around a section sign, not a name.
+func isPaddedSectionText(name string) bool {
+	if startsWithSpace(name) || name != strings.TrimRightFunc(name, unicode.IsSpace) {
+		return true
+	}
+
+	return strings.HasSuffix(name, "+") || strings.HasSuffix(name, "%20")
+}
+
+// startsWithSpace reports whether text starts with a space, written as is or
+// URL-encoded as + or %20.
+func startsWithSpace(text string) bool {
+	if text != strings.TrimLeftFunc(text, unicode.IsSpace) {
+		return true
+	}
+
+	return strings.HasPrefix(text, "+") || strings.HasPrefix(text, "%20")
 }
 
 // ContainsLeftBehindSectionMarkers reports the §name§ markers in items whose

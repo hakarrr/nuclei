@@ -361,3 +361,27 @@ func TestSectionGuardReportsALeftBehindMarkerWithAnIgnoreList(t *testing.T) {
 	withPayload := map[string]interface{}{"region": "us-east-1", "p": struct{}{}}
 	require.NoError(t, ContainsLeftBehindSectionMarkers(withPayload, "§p§region§"))
 }
+
+// TestSectionSignsInProseAreNotMarkers covers text that carries two section
+// signs as prose, such as German legal citations in a body, a query string or
+// a value read from a response. The text between them has spaces at its ends,
+// written as is or URL-encoded, so it is no name and the request is sent.
+func TestSectionSignsInProseAreNotMarkers(t *testing.T) {
+	skip := map[string]interface{}{"region": "us-east-1"}
+	for _, data := range []string{
+		`{"text":"gem. § 5 und § 6 UStG"}`,
+		"§5 und §6",
+		"price: 5§ or 6§",
+		"GET /search?q=%C2%A7+823+und+%C2%A7+826+BGB HTTP/1.1",
+		"q=%C2%A7%20433%20und%20%C2%A7%20434",
+	} {
+		require.NoError(t, ContainsUnresolvedVariables(data), data)
+		require.NoError(t, ContainsVariablesWithIgnoreList(skip, data), data)
+		require.NoError(t, ContainsVariablesWithNames(skip, data), data)
+	}
+	// Prose before a real marker does not hide it.
+	require.EqualError(t, ContainsUnresolvedVariables("gem. § 5 und /api/§missing§"),
+		"unresolved variables found: missing")
+	require.EqualError(t, ContainsUnresolvedVariables("§ 5 und § 6 /api/§missing§"),
+		"unresolved variables found: missing")
+}
