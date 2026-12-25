@@ -1178,15 +1178,12 @@ func scanSectionMarkers(data string, braceSpans []markerSpan, known func(string)
 		}
 		// Prose such as "§ 5 und § 6" pairs two section signs around text with
 		// spaces at its ends. A name a template declares does not hold them, so
-		// the pair is text the request carries, not a marker. A sign followed
-		// by a space opens no marker, so the next one may still open one.
+		// the pair is text the request carries, not a marker. The sign that
+		// ends such text closes nothing, so it may still open the next marker,
+		// as in "§5 und §missing§".
 		name := decoded[delimiters[open].pos+len("§") : delimiters[index].pos]
 		if isPaddedSectionText(name) {
-			if startsWithSpace(name) {
-				open = index
-			} else {
-				open = -1
-			}
+			open = index
 
 			continue
 		}

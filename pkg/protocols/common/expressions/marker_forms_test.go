@@ -384,4 +384,14 @@ func TestSectionSignsInProseAreNotMarkers(t *testing.T) {
 		"unresolved variables found: missing")
 	require.EqualError(t, ContainsUnresolvedVariables("§ 5 und § 6 /api/§missing§"),
 		"unresolved variables found: missing")
+	// The sign that ends prose written without a space after the first sign
+	// still opens the marker that follows it.
+	require.EqualError(t, ContainsUnresolvedVariables("gem. §5 und §missing§"),
+		"unresolved variables found: missing")
+	require.EqualError(t, ContainsVariablesWithIgnoreList(skip, "gem. §5 und §missing§"),
+		"unresolved variables with values found: missing")
+	require.EqualError(t, ContainsVariablesWithNames(skip, "gem. §5 und §missing§"),
+		"unresolved variables with values found: missing")
+	require.EqualError(t, ContainsUnresolvedVariables("q=%C2%A75+und+%C2%A7missing%C2%A7"),
+		"unresolved variables found: missing")
 }
