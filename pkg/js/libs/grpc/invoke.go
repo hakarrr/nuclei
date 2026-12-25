@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -157,9 +158,19 @@ func invokeUnary(ctx context.Context, src grpcurl.DescriptorSource, cc *grpc.Cli
 
 	out := dynamicpb.NewMessage(md.Output())
 	if err := cc.Invoke(ctx, name, in, out); err != nil {
-		return "", err
+		return "", statusError(err)
 	}
 	return formatMessage(out, resolver)
+}
+
+// statusError renders a gRPC status error as "grpc status <code>: <message>",
+// the text Invoke returned for a non-OK status before it sent dynamicpb
+// messages. Other errors are returned unchanged.
+func statusError(err error) error {
+	if st, ok := status.FromError(err); ok {
+		return fmt.Errorf("grpc status %s: %s", st.Code().String(), st.Message())
+	}
+	return err
 }
 
 // methodDescriptor resolves the method descriptor for a symbol of the given
@@ -223,13 +234,13 @@ func invokeServerStream(ctx context.Context, cc *grpc.ClientConn, md protoreflec
 
 	stream, err := cc.NewStream(ctx, &grpc.StreamDesc{StreamName: string(md.Name()), ServerStreams: true}, name)
 	if err != nil {
-		return "", err
+		return "", statusError(err)
 	}
 	if err := stream.SendMsg(in); err != nil {
-		return "", err
+		return "", statusError(err)
 	}
 	if err := stream.CloseSend(); err != nil {
-		return "", err
+		return "", statusError(err)
 	}
 
 	var lines []string
@@ -239,7 +250,7 @@ func invokeServerStream(ctx context.Context, cc *grpc.ClientConn, md protoreflec
 			if err == io.EOF {
 				break
 			}
-			return "", err
+			return "", statusError(err)
 		}
 		line, err := formatMessage(out, resolver)
 		if err != nil {
@@ -315,6 +326,12 @@ func (r descriptorResolver) FindExtensionByNumber(message protoreflect.FullName,
 func (r descriptorResolver) findMessage(name string) (protoreflect.MessageType, error) {
 	md, err := findDescriptor[protoreflect.MessageDescriptor](r.src, name)
 	if err != nil {
+		// like grpcurl's resolver, fall back to the types linked into this
+		// binary (well-known types such as google.protobuf.StringValue), which
+		// a protoset or a reflection server may not include.
+		if mt, gerr := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(name)); gerr == nil {
+			return mt, nil
+		}
 		return nil, err
 	}
 	return dynamicpb.NewMessageType(md), nil
