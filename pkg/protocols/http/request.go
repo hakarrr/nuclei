@@ -1960,7 +1960,7 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 				rawBody = generatedRequest.authoredRawBody()
 			}
 			if authored := authoredBodyText(request.Body, rawBody); authored != "" {
-				known := authoredBodyKnownNames(ignoreList, request.Payloads, &request.options.Variables)
+				known := authoredBodyKnownNames(ignoreList, generatedRequest.dynamicValues, request.Payloads, &request.options.Variables)
 				if varErr := expressions.ContainsLeftBehindSectionMarkers(known, authored); varErr != nil {
 					unresolvedvars.Skip(request.options.Progress, request.options.Options, request.options.TemplateID, input.MetaInput.Input, varErr)
 					return ErrMissingVars
@@ -3108,13 +3108,16 @@ func authoredBodyText(body, raw string) string {
 }
 
 // authoredBodyKnownNames returns the names the render substitutes in the
-// authored text: the signature's own, the payloads the request declares and the
-// template's variables. A name from any of them is not a marker a signature left
-// behind.
-func authoredBodyKnownNames(ignoreList, payloads map[string]interface{}, vars *variables.Variable) map[string]interface{} {
-	known := make(map[string]interface{}, len(ignoreList)+len(payloads))
+// authored text: the signature's own, the values the request was rendered with,
+// the payloads the request declares and the template's variables. A name from
+// any of them is not a marker a signature left behind.
+func authoredBodyKnownNames(ignoreList, values, payloads map[string]interface{}, vars *variables.Variable) map[string]interface{} {
+	known := make(map[string]interface{}, len(ignoreList)+len(values)+len(payloads))
 	for name, value := range ignoreList {
 		known[name] = value
+	}
+	for name := range values {
+		known[name] = struct{}{}
 	}
 	for name := range payloads {
 		known[name] = struct{}{}

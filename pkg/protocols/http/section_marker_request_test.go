@@ -179,6 +179,56 @@ func TestAwsSignedBodyWithAnIgnoredNameBesideAnUnresolvedOneIsNotSent(t *testing
 	require.Zero(t, hits.Load(), "a body carrying an unresolved section marker must not reach the target")
 }
 
+// TestAwsSignedBodyWithACLIVarBesideARegionIsSent covers the names the render
+// substitutes beside the signature's own: the authored body holds a CLI
+// variable and a signer default next to each other, both resolve, and the
+// request must reach the target.
+func TestAwsSignedBodyWithACLIVarBesideARegionIsSent(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(server.Close)
+
+	options := testutils.DefaultOptions.Copy()
+	testutils.Init(options)
+	t.Cleanup(func() { testutils.Cleanup(options) })
+	require.NoError(t, options.Vars.Set("token=VAL"))
+	require.NoError(t, options.Vars.Set("aws-id=test"))
+	require.NoError(t, options.Vars.Set("aws-secret=test"))
+
+	executerOpts := testutils.NewMockExecuterOptions(options, &testutils.TemplateInfo{
+		ID:   "aws-cli-var",
+		Info: model.Info{SeverityHolder: severity.Holder{Severity: severity.Low}, Name: "aws-cli-var"},
+	})
+
+	request := &httpprotocol.Request{
+		Path:      []string{server.URL + "/api"},
+		Method:    httpprotocol.HTTPMethodTypeHolder{MethodType: httpprotocol.HTTPPost},
+		Body:      "§token§region§",
+		Signature: httpprotocol.SignatureTypeHolder{Value: httpprotocol.AWSSignature},
+		Operators: operators.Operators{
+			Matchers: []*matchers.Matcher{{
+				Type:  matchers.MatcherTypeHolder{MatcherType: matchers.WordsMatcher},
+				Part:  "body",
+				Words: []string{"ok"},
+			}},
+		},
+	}
+	require.NoError(t, request.Compile(executerOpts))
+
+	err := request.ExecuteWithResults(
+		contextargs.NewWithInput(context.Background(), server.URL),
+		nil,
+		nil,
+		func(event *output.InternalWrappedEvent) {},
+	)
+
+	require.NoError(t, err)
+	require.EqualValues(t, 1, hits.Load(), "a body whose markers all resolve must reach the target")
+}
+
 // TestAwsSignedRawTemplateIsCheckedPerRequest covers a raw template with more
 // than one request: the first one carries no marker, so it must not be refused
 // for the marker the second one holds.

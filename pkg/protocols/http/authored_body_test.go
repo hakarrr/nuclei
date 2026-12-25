@@ -25,13 +25,14 @@ func TestAuthoredBodyKnownNamesCoversEverySubstitutedName(t *testing.T) {
 
 	known := authoredBodyKnownNames(
 		map[string]interface{}{"region": "us-east-1"},
+		map[string]interface{}{"token": "VAL"},
 		map[string]interface{}{"p": []string{"value"}},
 		vars,
 	)
 
-	for _, name := range []string{"region", "p", "myvar"} {
+	for _, name := range []string{"region", "token", "p", "myvar"} {
 		_, ok := known[name]
 		require.True(t, ok, "%s must be known", name)
 	}
-	require.Len(t, known, 3)
+	require.Len(t, known, 4)
 }
