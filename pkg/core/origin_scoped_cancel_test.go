@@ -144,3 +144,44 @@ func TestCancelledClaimDoesNotSettleTheOrigin(t *testing.T) {
 		t.Fatalf("%d attempts ran on the live run, want 1: the cancelled claim settled the origin", got)
 	}
 }
+
+// cancellingExecuter stops the scan while its request is in flight and, as the
+// generic executer does with a request error, returns no error.
+type cancellingExecuter struct {
+	cancel   context.CancelFunc
+	attempts atomic.Int32
+}
+
+func (c *cancellingExecuter) Compile() error { return nil }
+func (c *cancellingExecuter) Requests() int  { return 1 }
+
+func (c *cancellingExecuter) Execute(*scan.ScanContext) (bool, error) {
+	if c.attempts.Add(1) == 1 {
+		c.cancel()
+	}
+	return false, nil
+}
+
+func (c *cancellingExecuter) ExecuteWithResults(ctx *scan.ScanContext) ([]*output.ResultEvent, error) {
+	_, err := c.Execute(ctx)
+	return nil, err
+}
+
+// A run the cancellation cut short evaluated no response, so it must not settle
+// the origin for an engine that outlives the scan.
+func TestCancelledRunDoesNotSettleTheOrigin(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	executer := &cancellingExecuter{cancel: cancel}
+	engine, template := originScopedEngine(t, executer, 1)
+	input := &contextargs.MetaInput{Input: "https://example.com/a"}
+
+	if _, err := engine.executeTemplateOnInput(ctx, template, input); err != nil {
+		t.Fatalf("unexpected error: %s", err)
+	}
+	if _, err := engine.executeTemplateOnInput(context.Background(), template, input); err != nil {
+		t.Fatalf("unexpected error on the live run: %s", err)
+	}
+	if got := executer.attempts.Load(); got != 2 {
+		t.Fatalf("%d attempts ran, want 2: the cancelled run settled the origin", got)
+	}
+}

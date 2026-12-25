@@ -526,7 +526,7 @@ func (e *Engine) executeTemplateOnInput(ctx context.Context, template *templates
 	// and it is released as unsuccessful: a claim that ran nothing must not settle
 	// the origin, or a later scan that reuses this engine would skip it.
 	started := false
-	defer func() { finish(started && err == nil) }()
+	defer func() { finish(started && err == nil && ctx.Err() == nil) }()
 	finished := e.templateExecutionStarted(template, value.Input)
 	defer func() { finished(ctx.Err()) }()
 	if ctx.Err() != nil {
