@@ -66,8 +66,10 @@ func GetKnownMiscDirectories() []string {
 //
 // A URL that names the file only in its query, such as
 // https://host/download?file=t.yaml, has no extension in its path, so the
-// query decides. A fragment is never sent to the server, but a URL that names
-// the file only there (https://host/download#t.yaml) has always been read as a
+// query decides: the first parameter naming a YAML or JSON file, so a later
+// parameter (?file=t.yaml&raw=1) is not glued onto it and a dotted value
+// (?ref=v1.2) does not hide the fragment. A fragment is never sent to the
+// server, but a URL that names the file only there (https://host/download#t.yaml) has always been read as a
 // format hint for an endpoint without an extension, so it stays the last
 // fallback. Reading each part of the URL on its own is what keeps a fragment
 // from leaving the query's name as ".yaml#top", which is no extension at all.
@@ -81,10 +83,15 @@ func templateExtension(pathOrURL string) string {
 		if ext := strings.ToLower(filepath.Ext(parsed.Path)); ext != "" {
 			return ext
 		}
-		if ext := strings.ToLower(filepath.Ext(parsed.RawQuery)); ext != "" {
+		for param := range strings.SplitSeq(parsed.RawQuery, "&") {
+			if ext := strings.ToLower(filepath.Ext(param)); slices.Contains(GetSupportTemplateFileExtensions(), ext) {
+				return ext
+			}
+		}
+		if ext := strings.ToLower(filepath.Ext(parsed.Fragment)); ext != "" {
 			return ext
 		}
-		return strings.ToLower(filepath.Ext(parsed.Fragment))
+		return strings.ToLower(filepath.Ext(parsed.RawQuery))
 	}
 	return strings.ToLower(filepath.Ext(pathOrURL))
 }

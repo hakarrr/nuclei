@@ -13,6 +13,7 @@ func TestTemplateExtensionReadsTheFragmentLast(t *testing.T) {
 		"https://example.test/download?file=a.yaml#x.json": ".yaml",
 		"https://example.test/download?file=a.yaml#top":    ".yaml",
 		"https://example.test/a.json#x.yaml":               ".json",
+		"https://example.test/api/raw?ref=v1.2#t.yaml":     ".yaml",
 	} {
 		if got := templateExtension(rawURL); got != want {
 			t.Errorf("%s: extension %q, want %q", rawURL, got, want)
@@ -27,15 +28,29 @@ func TestTemplateExtensionReadsTheFragmentLast(t *testing.T) {
 // and a file named only in the query is read as the loader's contract says.
 func TestTemplateExtensionStillReadsThePathAndQueryName(t *testing.T) {
 	for rawURL, want := range map[string]string{
-		"https://example.test/a.yaml":                   ".yaml",
-		"https://example.test/a.JSON?v=2":               ".json",
-		"https://example.test/download?file=a.yaml":     ".yaml",
-		"https://example.test/download?file=a.yaml#top": ".yaml",
-		"/tmp/templates/a.yaml":                         ".yaml",
-		"templates/a.json":                              ".json",
+		"https://example.test/a.yaml":                     ".yaml",
+		"https://example.test/a.JSON?v=2":                 ".json",
+		"https://example.test/download?file=a.yaml":       ".yaml",
+		"https://example.test/download?file=a.yaml#top":   ".yaml",
+		"https://example.test/download?file=a.yaml&r=1":   ".yaml",
+		"https://example.test/download?v=1.2&file=a.json": ".json",
+		"/tmp/templates/a.yaml":                           ".yaml",
+		"templates/a.json":                                ".json",
 	} {
 		if got := templateExtension(rawURL); got != want {
 			t.Errorf("%s: extension %q, want %q", rawURL, got, want)
+		}
+	}
+}
+
+// A URL with no template extension anywhere is a list of template URLs.
+func TestTemplateExtensionNoneIsNotATemplate(t *testing.T) {
+	for _, rawURL := range []string{
+		"https://example.test/download",
+		"https://example.test/list?page=2",
+	} {
+		if IsTemplateURL(rawURL) {
+			t.Errorf("%s: read as a template", rawURL)
 		}
 	}
 }
