@@ -1894,11 +1894,11 @@ func sendClockError(sendClockCtx context.Context, err error) error {
 	return &sendDeadlineError{cause: cause}
 }
 
-// analyzerProbeTimeout bounds a probe the way the request itself is bounded:
+// probeTimeout bounds a probe the way the request itself is bounded:
 // by its own send budget, or by the client's clock when the request has none.
-// The client an analyzer reuses may carry no clock at all, so a probe without
+// The client a request reuses may carry no clock at all, so a probe without
 // this has nothing to stop it.
-func (request *Request) analyzerProbeTimeout(sendBudget time.Duration) time.Duration {
+func (request *Request) probeTimeout(sendBudget time.Duration) time.Duration {
 	if sendBudget > 0 {
 		return sendBudget
 	}
@@ -2495,9 +2495,7 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 	// hands the error back as context.Canceled; give it the deadline
 	// classification the old client clock reported, and the cause the clock
 	// carried, so the host is slowed the way it was then.
-	if resp == nil {
-		err = sendClockError(sendClockCtx, err)
-	}
+	err = sendClockError(sendClockCtx, err)
 	// A project-file hit never sets sent, and a pure HTTP cache hit did not
 	// contact the origin, so neither can move the delay. Record before dump
 	// or the dialer lookup can return and drop the outcome.
@@ -2751,7 +2749,7 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 					HttpClient:         analyzerClient,
 					ResponseTimeDelay:  duration,
 					AnalyzerParameters: request.Analyzer.Parameters,
-					ProbeTimeout:       request.analyzerProbeTimeout(sendBudget),
+					ProbeTimeout:       request.probeTimeout(sendBudget),
 					// Analyzer probes share the scan's rate limit and host backoff.
 					RateLimitTake: func() {
 						_ = request.rateLimitTake(input.Context(), hostBackoffKey(generatedRequest, input))
@@ -2834,7 +2832,7 @@ func (request *Request) executeRequest(input *contextargs.Context, generatedRequ
 				StatusCode: statusCode,
 				Location:   respChain.Response().Header.Get("Location"),
 				Body:       bodyStr,
-			}, backoffKey)
+			}, backoffKey, request.probeTimeout(sendBudget))
 		}
 		if event.CatchAll != nil && event.OperatorsResult != nil && catchall.Applies(request.options.TemplateInfo, request.CompiledOperators) && event.CatchAll() {
 			gologger.Verbose().Msgf("[%s] Dropped match on %s: the host serves this page for any missing path", request.options.TemplateID, formedURL)

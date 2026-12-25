@@ -295,3 +295,59 @@ func TestRedirectToSilentHostRecordsTheTimeoutOnTheHost(t *testing.T) {
 	require.NotZero(t, governor.Delay(key),
 		"the chain ran out of time and the host it never answered was not slowed")
 }
+
+// A cross-host hop that waits on the target's host backoff uses the send clock
+// like any other part of the chain. The client returns the redirect response
+// alongside the error, so the outcome has to keep its deadline classification
+// instead of reaching callers as a cancellation.
+//
+//nolint:paralleltest // testutils.Init state is shared
+func TestRedirectBackoffTimeoutKeepsTheDeadlineClassification(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/1", http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+
+	options := testutils.DefaultOptions.Copy()
+	options.SetExecutionID(t.Name())
+	options.RateLimit = 150 // the default limit, one second period
+	options.RateLimitDuration = time.Second
+	options.Timeout = 1
+	options.GetTimeouts().HttpTimeout = 300 * time.Millisecond
+	testutils.Init(options)
+	t.Cleanup(func() { testutils.Cleanup(options) })
+
+	//nolint:exhaustruct,exhaustruct_v5 // fixtures keep zero-value defaults
+	request := &httpprotocol.Request{
+		ID:        "redirect-backoff-deadline",
+		Path:      []string{"{{BaseURL}}/0"},
+		Redirects: true,
+		Operators: operators.Operators{
+			Matchers: []*matchers.Matcher{{
+				Type:   matchers.MatcherTypeHolder{MatcherType: matchers.StatusMatcher},
+				Status: []int{http.StatusOK},
+			}},
+		},
+	}
+	executerOpts := testutils.NewMockExecuterOptions(options, &testutils.TemplateInfo{
+		ID:   request.ID,
+		Info: model.Info{SeverityHolder: severity.Holder{Severity: severity.Low}, Name: "redirect-backoff-deadline"},
+	})
+	t.Cleanup(executerOpts.RateLimiter.Stop)
+	executerOpts.HostErrorsCache = newDownHostErrorsCache(false)
+	governor := hostbackoff.New(hostbackoff.Config{Step: 30 * time.Second})
+	governor.Observe(hostratelimit.NormalizeHostPort(target.URL), http.StatusTooManyRequests, 0, nil)
+	executerOpts.HostBackoff = governor
+	require.NoError(t, request.Compile(executerOpts))
+
+	err := request.ExecuteWithResults(contextargs.NewWithInput(context.Background(), origin.URL),
+		make(output.InternalEvent), make(output.InternalEvent),
+		func(_ *output.InternalWrappedEvent) {})
+	require.ErrorIs(t, err, context.DeadlineExceeded,
+		"a redirect hop that ran out of time is a deadline, not a cancellation")
+	require.NotErrorIs(t, err, context.Canceled)
+}
