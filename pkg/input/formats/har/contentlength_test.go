@@ -2,6 +2,7 @@ package har
 
 import (
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,19 +29,29 @@ func requestOf(t *testing.T, harJSON string) (contentLength string, body string)
 	return contentLength, body
 }
 
-func TestHARDoesNotCarryTheCapturedLengthOfAnotherBody(t *testing.T) {
+func TestHARDeclaresTheLengthOfTheBodyItWrites(t *testing.T) {
 	// The captured Content-Length belongs to the body the browser sent. A form
-	// recorded as params is rebuilt here and escaped differently, so the
-	// captured number would cut the rebuilt body: "x=*" becomes "x=%2A" and a
-	// length of 3 would leave "x=%". The framing is left to the client, which
-	// derives it from the body it sends.
-	t.Run("a rebuilt form is not cut by the captured length", func(t *testing.T) {
+	// recorded as params is rebuilt here and escaped differently, so the captured
+	// number would cut the rebuilt body: "x=*" becomes "x=%2A" and a length of
+	// three would leave "x=%". The request declares the length of the body it
+	// actually carries, which also keeps a trailing newline the parser would
+	// otherwise trim.
+	t.Run("a rebuilt form declares its own length", func(t *testing.T) {
 		length, body := requestOf(t, `{"log":{"entries":[{"request":{"method":"POST","url":"https://a.test/s",
 			"headers":[{"name":"Content-Type","value":"application/x-www-form-urlencoded"},{"name":"Content-Length","value":"3"}],
 			"postData":{"mimeType":"application/x-www-form-urlencoded","params":[{"name":"x","value":"*"}]}},
 			"response":{"status":200}}]}}`)
 		require.Equal(t, "x=%2A", body)
-		require.Empty(t, length, "the captured length describes a body that is not sent")
+		require.Equal(t, strconv.Itoa(len(body)), length)
+	})
+
+	t.Run("a text body keeps its trailing newline", func(t *testing.T) {
+		length, body := requestOf(t, `{"log":{"entries":[{"request":{"method":"POST","url":"https://a.test/s",
+			"headers":[{"name":"Content-Length","value":"2"}],
+			"postData":{"mimeType":"text/plain","text":"A\n"}},
+			"response":{"status":200}}]}}`)
+		require.Equal(t, "A\n", body)
+		require.Equal(t, "2", length)
 	})
 
 	t.Run("a chunked capture drops its transfer encoding", func(t *testing.T) {
@@ -49,6 +60,13 @@ func TestHARDoesNotCarryTheCapturedLengthOfAnotherBody(t *testing.T) {
 			"postData":{"mimeType":"application/json","text":"{\"a\":1}"}},
 			"response":{"status":200}}]}}`)
 		require.Equal(t, `{"a":1}`, body)
+		require.Equal(t, strconv.Itoa(len(body)), length)
+	})
+
+	t.Run("a request without a body declares nothing", func(t *testing.T) {
+		length, body := requestOf(t, `{"log":{"entries":[{"request":{"method":"GET","url":"https://a.test/s"},
+			"response":{"status":200}}]}}`)
+		require.Empty(t, body)
 		require.Empty(t, length)
 	})
 }
