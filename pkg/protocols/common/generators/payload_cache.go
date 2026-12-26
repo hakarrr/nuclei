@@ -2,6 +2,7 @@ package generators
 
 import (
 	"container/list"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type payloadFileCache struct {
 	inflight map[string]*payloadRead
 	hits     int
 	misses   int
+	reads    int
 }
 
 // payloadRead is a read of one payload file that other callers wait on
@@ -166,25 +168,30 @@ func (c *payloadFileCache) removeLocked(entry *payloadFileEntry) {
 	c.bytes -= entry.bytes
 }
 
-// readOnce runs read for key, or waits for the read another caller started and
-// returns its result. A failed read is not remembered, so the next caller tries
-// again.
-func (c *payloadFileCache) readOnce(key string, read func() ([]string, error)) ([]string, error) {
+// readOnce runs read for the file named by key in the state info describes, or
+// waits for the read another caller started of the same file state and returns
+// its result. A failed read is not remembered, so the next caller tries again.
+func (c *payloadFileCache) readOnce(key string, info os.FileInfo, read func() ([]string, error)) ([]string, error) {
+	// a read is about one version of the file: a caller that sees a newer
+	// version must not be served the lines of the one being read
+	inflightKey := fmt.Sprintf("%s\x00%d\x00%d", key, info.Size(), info.ModTime().UnixNano())
+
 	c.mu.Lock()
-	if pending, ok := c.inflight[key]; ok {
+	if pending, ok := c.inflight[inflightKey]; ok {
 		c.mu.Unlock()
 		<-pending.done
 		return pending.lines, pending.err
 	}
 	pending := &payloadRead{done: make(chan struct{})}
-	c.inflight[key] = pending
+	c.inflight[inflightKey] = pending
+	c.reads++
 	c.mu.Unlock()
 
 	lines, err := read()
 
 	c.mu.Lock()
 	pending.lines, pending.err = lines, err
-	delete(c.inflight, key)
+	delete(c.inflight, inflightKey)
 	c.mu.Unlock()
 	close(pending.done)
 
@@ -197,6 +204,14 @@ func (c *payloadFileCache) stats() (hits, misses int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.hits, c.misses
+}
+
+// fileReads reports how many times a payload file was read rather than served
+// from the cache.
+func (c *payloadFileCache) fileReads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
 }
 
 // size returns the number of payload bytes the cache holds.

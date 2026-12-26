@@ -324,8 +324,10 @@ func TestConcurrentColdLoadsShareOneRead(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	if _, misses := cache.stats(); misses != 1 {
-		t.Fatalf("expected one read of the file, got %d", misses)
+	// every caller misses the cache before the first one stores the file, so
+	// the number of reads is what says the work was shared
+	if reads := cache.fileReads(); reads != 1 {
+		t.Fatalf("expected one read of the file, got %d", reads)
 	}
 	for i := 1; i < callers; i++ {
 		if len(results[i]) != len(results[0]) {
@@ -353,5 +355,54 @@ func TestPayloadFileCacheChargesTheSliceCapacity(t *testing.T) {
 	cache.put(path, info, lines)
 	if cache.count() != 0 {
 		t.Fatalf("a slice with room for 8 lines was cached in a budget for one")
+	}
+}
+
+// TestReadOnceKeepsFileVersionsApart checks that a caller that sees a newer
+// version of a file does not join the read of the older one.
+func TestReadOnceKeepsFileVersionsApart(t *testing.T) {
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", "one\n")
+	older, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newPayloadFileCache(1 << 20)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	leader := make(chan []string, 1)
+	go func() {
+		lines, _ := cache.readOnce(path, older, func() ([]string, error) {
+			close(started)
+			<-release
+			return []string{"old"}, nil
+		})
+		leader <- lines
+	}()
+	<-started
+
+	lines, err := cache.readOnce(path, newer, func() ([]string, error) { return []string{"new"}, nil })
+	if err != nil {
+		t.Fatalf("the newer read failed: %s", err)
+	}
+	if len(lines) != 1 || lines[0] != "new" {
+		t.Fatalf("a caller was served the older version: %#v", lines)
+	}
+
+	close(release)
+	if got := <-leader; len(got) != 1 || got[0] != "old" {
+		t.Fatalf("unexpected result for the older version: %#v", got)
+	}
+	if reads := cache.fileReads(); reads != 2 {
+		t.Fatalf("expected two reads of two versions, got %d", reads)
 	}
 }

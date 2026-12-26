@@ -63,7 +63,7 @@ func (generator *PayloadGenerator) loadPayloadsFromFile(name, templatePath strin
 	}
 	// a second template that names the same file while the first one is
 	// reading it waits for that read instead of holding its own copy
-	return payloadFiles.readOnce(key, func() ([]string, error) {
+	return payloadFiles.readOnce(key, info, func() ([]string, error) {
 		if lines, ok := payloadFiles.peek(key, info); ok {
 			return lines, nil
 		}
