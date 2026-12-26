@@ -144,7 +144,7 @@ func parseTargetURL(input string) (*urlutil.URL, error) {
 	if err == nil {
 		return parsed, nil
 	}
-	normalized, ok := lowerCaseScheme(input)
+	normalized, ok := LowerCaseScheme(input)
 	if !ok {
 		return nil, err
 	}
@@ -155,9 +155,9 @@ func parseTargetURL(input string) (*urlutil.URL, error) {
 	return reparsed, nil
 }
 
-// lowerCaseScheme returns input with a lower-case scheme, and whether it had a
+// LowerCaseScheme returns input with a lower-case scheme, and whether it had a
 // scheme to lower.
-func lowerCaseScheme(input string) (string, bool) {
+func LowerCaseScheme(input string) (string, bool) {
 	idx := strings.Index(input, "://")
 	if idx <= 0 {
 		return input, false
