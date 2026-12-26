@@ -274,7 +274,7 @@ func ParseRawRequest(raw string) (rr *RequestResponse, err error) {
 	// a capture with two spaces between the method and the target put the target
 	// at an empty part, and the request was rebuilt against the root of the host
 	// with its path and query silently gone.
-	parts := strings.Fields(methodLine)
+	parts := strings.FieldsFunc(methodLine, func(r rune) bool { return r == ' ' || r == '\t' })
 	if len(parts) < 3 {
 		return nil, fmt.Errorf("invalid method line: %s", methodLine)
 	}
@@ -356,8 +356,14 @@ func contentLength(headers mapsutil.OrderedMap[string, string]) (int64, bool) {
 			continue
 		}
 		value, _ := headers.Get(key)
-		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-		if err != nil || n < 0 {
+		value = strings.TrimSpace(value)
+		// Only ASCII digits are a length: ParseInt also takes a leading sign, and
+		// "-0" would then declare a zero-length body for a request that has one.
+		if value == "" || strings.Trim(value, "0123456789") != "" {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
 			return 0, false
 		}
 		return n, true

@@ -73,3 +73,12 @@ func TestParseRawRequestLineStillRejectsAMalformedLine(t *testing.T) {
 		require.Error(t, err, "raw request %q must not parse", raw)
 	}
 }
+
+func TestParseRawRequestLineKeepsNonASCIISpaceInTheTarget(t *testing.T) {
+	// Only a space and a tab separate the parts. A non-ASCII space is part of the
+	// target: reading it as a separator left "/a" as the target and dropped the
+	// rest of the path without an error.
+	rr, err := ParseRawRequest("GET /a\u00a0b HTTP/1.1\r\nHost: example.com\r\n\r\n")
+	require.NoError(t, err)
+	require.Equal(t, "/a%C2%A0b", rr.URL.EscapedPath())
+}
