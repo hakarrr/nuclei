@@ -1,0 +1,43 @@
+package types
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/projectdiscovery/nuclei/v3/pkg/catalog"
+)
+
+func TestResolveHelperFilePathFollowsTheDefaultLoader(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "words.txt")
+	if err := os.WriteFile(path, []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	options := DefaultOptions()
+	options.AllowLocalFileAccess = true
+	resolved, ok := options.ResolveHelperFilePath(path, filepath.Join(dir, "template.yaml"))
+	if !ok || resolved != path {
+		t.Fatalf("expected the payload path back, got %q (ok=%v)", resolved, ok)
+	}
+}
+
+func TestResolveHelperFilePathSkipsACustomLoader(t *testing.T) {
+	options := DefaultOptions()
+	options.LoadHelperFileFunction = func(string, string, catalog.Catalog) (io.ReadCloser, error) {
+		return io.NopCloser(nil), nil
+	}
+	if resolved, ok := options.ResolveHelperFilePath("words.txt", "template.yaml"); ok {
+		t.Fatalf("a custom loader produced a cache key: %q", resolved)
+	}
+}
+
+func TestResolveHelperFilePathSkipsAFileTheSandboxRefuses(t *testing.T) {
+	options := DefaultOptions()
+	options.AllowLocalFileAccess = false
+	if resolved, ok := options.ResolveHelperFilePath("/etc/passwd", filepath.Join(t.TempDir(), "template.yaml")); ok {
+		t.Fatalf("a refused helper file produced a cache key: %q", resolved)
+	}
+}
