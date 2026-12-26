@@ -117,6 +117,21 @@ func TestParseRawRequestBodyFollowsContentLength(t *testing.T) {
 			raw:          "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: none\r\n\r\nhello\n",
 			expectedBody: "hello",
 		},
+		{
+			name:         "a body edited past a stale declared length is kept whole",
+			raw:          "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 12\r\n\r\n{\"name\":\"alice-longer\"}\n",
+			expectedBody: "{\"name\":\"alice-longer\"}",
+		},
+		{
+			name:         "a signed declared length trims the trailing newline",
+			raw:          "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: +1\r\n\r\nhello\n",
+			expectedBody: "hello",
+		},
+		{
+			name:         "a negative zero declared length trims the trailing newline",
+			raw:          "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: -0\r\n\r\nhello\n",
+			expectedBody: "hello",
+		},
 	}
 
 	for _, tt := range tests {

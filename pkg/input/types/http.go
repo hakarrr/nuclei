@@ -388,12 +388,17 @@ func contentLength(headers mapsutil.OrderedMap[string, string]) (int64, bool) {
 // capture that holds fewer bytes than it declares is kept as it arrived.
 //
 // Without a declared length there is nothing to measure against, so the trailing
-// newlines a file format adds are removed as before.
+// newlines a file format adds are removed as before. The same holds when the
+// bytes past the declared length are more than line endings: the body was
+// edited without updating its Content-Length, and cutting it would drop data.
 func bodyFromCapture(captured []byte, length int64, declared bool) string {
 	if !declared {
 		return conversion.String(trimTrailingNewlines(captured))
 	}
 	if int64(len(captured)) > length {
+		if strings.Trim(conversion.String(captured[length:]), "\r\n") != "" {
+			return conversion.String(trimTrailingNewlines(captured))
+		}
 		captured = captured[:length]
 	}
 	return conversion.String(captured)
