@@ -414,3 +414,27 @@ func TestNotifyInteractionSkipsUnmatched(t *testing.T) {
 		t.Fatal("callback did not receive the matched request")
 	}
 }
+
+// An interaction can reach the poller before the request that used its URL is
+// registered: a server answers a DNS callback while the request that carries
+// the URL is still in flight. RequestEvent drains that interaction, but the URL
+// still has to stay registered, or every interaction that follows it is
+// buffered with nothing left to read it.
+func TestRequestEventKeepsTheURLAfterDrainingAnEarlyInteraction(t *testing.T) {
+	options := DefaultOptions(nil, nil, nil)
+	options.PollDuration = time.Millisecond
+	client, err := New(options)
+	require.NoError(t, err)
+	client.setHostname("oast.test")
+	client.initializeCaches()
+
+	// the poller buffers an interaction for an id that no request registered
+	early := &serverint.Interaction{UniqueID: "early", Protocol: "dns"}
+	require.NoError(t, client.interactions.SetWithExpire("early", []*serverint.Interaction{early}, time.Minute))
+
+	client.RequestEvent([]string{"early.oast.test"}, newTestRequestData())
+
+	require.ElementsMatch(t, []string{"early"}, client.requests.Keys(false),
+		"a URL whose first interaction arrived before it was registered must still be registered, or the interactions that follow it are buffered and never correlated")
+	require.False(t, client.interactions.Has("early"), "the drained interaction must not stay queued for a later RequestEvent to process twice")
+}

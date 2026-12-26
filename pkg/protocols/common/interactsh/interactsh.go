@@ -554,16 +554,30 @@ func (c *Client) RequestEvent(interactshURLs []string, data *RequestData) {
 
 		interactions, err := c.interactions.Get(id)
 		if interactions != nil && err == nil {
+			matched := false
 			for _, interaction := range interactions {
 				if !data.Scope.beginCallback() {
 					break
 				}
-				matched := c.processInteractionForRequest(interaction, data)
+				matched = c.processInteractionForRequest(interaction, data)
 				data.Scope.endCallback()
 				if matched {
 					c.interactions.Remove(id)
 					break
 				}
+			}
+			if !matched {
+				// These interactions reached the poller before this request was
+				// registered, so it had nowhere to route them and buffered them
+				// here. They are handled now, and the URL is registered so that
+				// an interaction that follows is correlated with this request
+				// instead of being buffered again with nothing left to read it.
+				c.interactions.Remove(id)
+				c.requestLifecycleMu.RLock()
+				if data.Scope.track(id) {
+					_ = c.requests.SetWithExpire(id, data, c.eviction)
+				}
+				c.requestLifecycleMu.RUnlock()
 			}
 		} else {
 			c.requestLifecycleMu.RLock()
