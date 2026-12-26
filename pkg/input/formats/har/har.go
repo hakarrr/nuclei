@@ -129,6 +129,11 @@ func rawRequestOf(e entry) string {
 		headers = withContentType(headers, contentType)
 	}
 	headers = withCookieHeader(headers, e.Request.Cookies)
+	// The body written here can differ from the captured one: a form recorded as
+	// params is rebuilt from them, and escaped differently. The captured framing
+	// headers describe the original body, so they are dropped and the client
+	// derives the framing from the body it sends.
+	headers = withoutFramingHeaders(headers)
 	writeHeaders(&b, headers)
 	b.WriteString(body)
 	return b.String()
@@ -186,6 +191,21 @@ func postBody(e entry) (string, string) {
 		override = "application/x-www-form-urlencoded"
 	}
 	return strings.Join(values, "&"), override
+}
+
+// withoutFramingHeaders returns headers without the ones that describe the
+// length or framing of the captured body. The body this parser writes is the one
+// that is sent, so a length captured for the original body would either cut it
+// or contradict it.
+func withoutFramingHeaders(headers []header) []header {
+	out := make([]header, 0, len(headers))
+	for _, h := range headers {
+		if strings.EqualFold(h.Name, "Content-Length") || strings.EqualFold(h.Name, "Transfer-Encoding") {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // withContentType returns headers with Content-Type set to contentType, adding
