@@ -450,6 +450,7 @@ func (e *ExecutorOptions) Copy() *ExecutorOptions {
 		GlobalMatchers:               e.GlobalMatchers,
 		Logger:                       e.Logger,
 		TargetScope:                  e.TargetScope,
+		CustomFastdialer:             e.CustomFastdialer,
 	}
 	copy.ClusterMappings = e.ClusterMappings.Copy()
 	copy.CreateTemplateCtxStore()
