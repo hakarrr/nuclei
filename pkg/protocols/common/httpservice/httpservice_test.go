@@ -159,3 +159,43 @@ func TestResetForgetsResults(t *testing.T) {
 		t.Fatalf("after Reset the next call must probe again: probes=%d", got)
 	}
 }
+
+// A probe that ends because its caller stopped waiting says nothing about the
+// port, so it must not be remembered as "not HTTP" for the rest of the scan.
+func TestCanceledProbeIsNotRemembered(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+
+	c := testCache()
+	c.timeout = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if c.SpeaksHTTP(ctx, addr, false) {
+		t.Fatal("a probe whose caller had stopped waiting reported HTTP")
+	}
+	if !c.SpeaksHTTP(context.Background(), addr, false) {
+		t.Fatal("a canceled probe was remembered as a verdict")
+	}
+}
+
+// A probe that got an answer keeps it: the next call for the port must not
+// probe again.
+func TestAnswerIsRemembered(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+
+	c := testCache()
+	if !c.SpeaksHTTP(context.Background(), addr, false) {
+		t.Fatal("an HTTP server must be reported as HTTP")
+	}
+	before := c.Probes()
+	if !c.SpeaksHTTP(context.Background(), addr, false) {
+		t.Fatal("the remembered answer changed")
+	}
+	if got := c.Probes(); got != before {
+		t.Fatalf("probes %d, want %d: a remembered answer was probed again", got, before)
+	}
+}

@@ -86,7 +86,9 @@ const errNoDialer = probeError("httpservice: no dialer for this execution")
 
 // SpeaksHTTP reports whether hostPort answered an HTTP request with an HTTP
 // status line. useTLS selects a TLS connection. The first call for a key
-// probes; concurrent and later calls share that result.
+// probes; concurrent and later calls share that result. A probe that ends
+// because its caller's context ended has no verdict and is not remembered: the
+// scan stopped waiting, which says nothing about the port.
 func (c *Cache) SpeaksHTTP(ctx context.Context, hostPort string, useTLS bool) bool {
 	if c == nil || hostPort == "" {
 		return false
@@ -102,10 +104,12 @@ func (c *Cache) SpeaksHTTP(ctx context.Context, hostPort string, useTLS bool) bo
 		return v
 	}
 	res, _, _ := c.group.Do(key, func() (any, error) {
-		got := c.probe(ctx, hostPort, useTLS)
-		c.mu.Lock()
-		c.seen[key] = got
-		c.mu.Unlock()
+		got, verdict := c.probe(ctx, hostPort, useTLS)
+		if verdict {
+			c.mu.Lock()
+			c.seen[key] = got
+			c.mu.Unlock()
+		}
 		return got, nil
 	})
 	return res.(bool)
@@ -129,15 +133,19 @@ func (c *Cache) Probes() uint64 {
 	return c.probes.Load()
 }
 
-func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) bool {
+// probe sends one HEAD request. The boolean verdict is false when the probe
+// never got an answer of its own, such as a dialer that is not attached yet or
+// a caller that stopped waiting: only a verdict is worth remembering.
+func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) (speaks bool, verdict bool) {
 	host, _, err := net.SplitHostPort(hostPort)
 	if err != nil || host == "" {
-		return false
+		return false, true
 	}
 	if c.allowed != nil && !c.allowed(hostPort) {
-		return false
+		return false, true
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 
 	dial := c.dial
@@ -145,12 +153,12 @@ func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) bool {
 		dial = c.dialTLS
 	}
 	if dial == nil {
-		return false
+		return false, false
 	}
 	c.probes.Add(1)
 	conn, err := dial(ctx, "tcp", hostPort)
 	if err != nil {
-		return false
+		return false, parent.Err() == nil
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -159,13 +167,13 @@ func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) bool {
 
 	req := "HEAD / HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
 	if _, err := io.WriteString(conn, req); err != nil {
-		return false
+		return false, parent.Err() == nil
 	}
 	buf := make([]byte, 8)
 	if _, err := io.ReadFull(conn, buf); err != nil {
-		return false
+		return false, parent.Err() == nil
 	}
-	return isHTTPStatusLine(buf)
+	return isHTTPStatusLine(buf), true
 }
 
 // isHTTPStatusLine reports whether b starts like an HTTP/1.x status line.
