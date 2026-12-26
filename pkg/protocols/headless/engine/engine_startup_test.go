@@ -41,6 +41,9 @@ func TestNewWithContextRemovesProfileDirWhenProxyFails(t *testing.T) {
 	t.Setenv("TMPDIR", tempRoot)
 	t.Setenv("TMP", tempRoot)
 	t.Setenv("TEMP", tempRoot)
+	// GetTempPath2, which Go uses on Windows when it is available, prefers
+	// SystemTemp for a service account.
+	t.Setenv("SystemTemp", tempRoot)
 	require.Equal(t, tempRoot, os.TempDir(), "the call must write its profile directory under the watched root")
 
 	original := newHeadlessProxyFunc
