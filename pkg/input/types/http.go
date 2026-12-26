@@ -351,6 +351,8 @@ func ParseRawRequest(raw string) (rr *RequestResponse, err error) {
 // one. A value that is not a non-negative decimal number is not a length this
 // parser can measure the body against.
 func contentLength(headers mapsutil.OrderedMap[string, string]) (int64, bool) {
+	var length int64
+	seen := false
 	for _, key := range headers.GetKeys() {
 		if !strings.EqualFold(key, "Content-Length") {
 			continue
@@ -366,9 +368,15 @@ func contentLength(headers mapsutil.OrderedMap[string, string]) (int64, bool) {
 		if err != nil {
 			return 0, false
 		}
-		return n, true
+		// Two headers that disagree describe no body this parser can measure
+		// against, so the trailing-newline rule applies instead of the first one
+		// winning silently.
+		if seen && n != length {
+			return 0, false
+		}
+		length, seen = n, true
 	}
-	return 0, false
+	return length, seen
 }
 
 // bodyFromCapture returns the body a captured request carries. A request that

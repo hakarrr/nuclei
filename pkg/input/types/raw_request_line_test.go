@@ -82,3 +82,16 @@ func TestParseRawRequestLineKeepsNonASCIISpaceInTheTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "/a%C2%A0b", rr.URL.EscapedPath())
 }
+
+func TestParseRawRequestConflictingLengthsAreNotUsable(t *testing.T) {
+	// Two Content-Length headers that disagree describe no body this parser can
+	// measure against, so the body is kept whole instead of being cut to
+	// whichever value was written first.
+	rr, err := ParseRawRequest("POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 1\r\ncontent-length: 3\r\n\r\nabc")
+	require.NoError(t, err)
+	require.Equal(t, "abc", rr.Request.Body)
+
+	same, err := ParseRawRequest("POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\ncontent-length: 3\r\n\r\nabc")
+	require.NoError(t, err)
+	require.Equal(t, "abc", same.Request.Body)
+}
