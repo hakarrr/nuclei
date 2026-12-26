@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,9 +52,15 @@ func TestResolveHelperFilePathSkipsACustomLoader(t *testing.T) {
 }
 
 func TestResolveHelperFilePathSkipsAFileTheSandboxRefuses(t *testing.T) {
+	// a path outside the template's own directory and the home directory is
+	// refused by the sandbox rules on every platform
+	outside := "/etc/passwd"
+	if runtime.GOOS == "windows" {
+		outside = `C:\Windows\win.ini`
+	}
 	options := DefaultOptions()
 	options.AllowLocalFileAccess = false
-	if resolved, ok := options.ResolveHelperFilePath("/etc/passwd", filepath.Join(t.TempDir(), "template.yaml")); ok {
+	if resolved, ok := options.ResolveHelperFilePath(outside, filepath.Join(t.TempDir(), "template.yaml")); ok {
 		t.Fatalf("a refused helper file produced a cache key: %q", resolved)
 	}
 }
