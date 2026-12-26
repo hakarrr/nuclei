@@ -111,7 +111,7 @@ func readPayloadLines(file io.ReadCloser) ([]string, error) {
 	}()
 
 	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), maxPayloadLineSize)
+	scanner.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), maxPayloadLineSize+lineTerminatorBytes)
 	firstLine := true
 	for scanner.Scan() {
 		text := scanner.Text()

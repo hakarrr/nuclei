@@ -17,6 +17,15 @@ const (
 	// longer line stops the read with an error that names the file, instead of
 	// the scanner's bare "token too long".
 	maxPayloadLineSize = 16 << 20
+
+	// lineTerminatorBytes is the room the scanner needs past a line to find
+	// its terminator, so a line of exactly maxPayloadLineSize still reads.
+	lineTerminatorBytes = 2
+
+	// lineHeaderBytes is what a line costs beyond its text: the slice that
+	// holds the lines keeps a string header per line, 16 bytes on every
+	// platform nuclei builds for.
+	lineHeaderBytes int64 = 16
 )
 
 // payloadFileEntry is one payload file's lines, together with the file state
@@ -88,7 +97,7 @@ func (c *payloadFileCache) put(key string, info os.FileInfo, lines []string) {
 	if len(lines) == 0 {
 		return
 	}
-	size := int64(0)
+	size := int64(len(lines)) * lineHeaderBytes
 	for _, line := range lines {
 		size += int64(len(line))
 	}

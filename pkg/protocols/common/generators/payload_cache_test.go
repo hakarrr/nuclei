@@ -111,7 +111,7 @@ func TestPayloadFileLongLineIsRead(t *testing.T) {
 func TestPayloadFileLineOverTheLimitNamesTheFile(t *testing.T) {
 	resetPayloadCache(t, defaultPayloadCacheBytes)
 	dir := t.TempDir()
-	path := writePayloadFile(t, dir, "words.txt", strings.Repeat("b", maxPayloadLineSize+1)+"\n")
+	path := writePayloadFile(t, dir, "words.txt", strings.Repeat("b", maxPayloadLineSize+lineTerminatorBytes+1)+"\n")
 
 	_, err := newFilePayloadGenerator().loadPayloads(map[string]interface{}{"A": path}, filepath.Join(dir, "one.yaml"))
 	if err == nil {
@@ -158,21 +158,57 @@ func TestPayloadFileCacheEvictsLeastRecentlyUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cache := newPayloadFileCache(9)
+	// a one line entry costs its text plus the string header that holds it
+	entryBytes := int64(len("aaaaa")) + lineHeaderBytes
+	cache := newPayloadFileCache(entryBytes + entryBytes/2)
 	cache.put(firstPath, firstInfo, []string{"aaaaa"})
 	if _, ok := cache.get(firstPath, firstInfo); !ok {
 		t.Fatal("the first entry was not stored")
 	}
 	cache.put(secondPath, secondInfo, []string{"bbbbb"})
 
-	if cache.count() != 1 || cache.size() != 5 {
-		t.Fatalf("expected one entry of 5 bytes, got %d entries of %d bytes", cache.count(), cache.size())
+	if cache.count() != 1 || cache.size() != entryBytes {
+		t.Fatalf("expected one entry of %d bytes, got %d entries of %d bytes", entryBytes, cache.count(), cache.size())
 	}
 	if _, ok := cache.get(firstPath, firstInfo); ok {
 		t.Fatal("the least recently used entry survived eviction")
 	}
 	if _, ok := cache.get(secondPath, secondInfo); !ok {
 		t.Fatal("the newest entry was evicted")
+	}
+}
+
+// TestPayloadFileCacheChargesTheLineHeaders checks that the budget covers what
+// the lines cost beyond their text, which is what makes a file of many short
+// lines expensive.
+func TestPayloadFileCacheChargesTheLineHeaders(t *testing.T) {
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "short.txt", "a\nb\nc\n")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newPayloadFileCache(3)
+	cache.put(path, info, []string{"a", "b", "c"})
+	if cache.count() != 0 {
+		t.Fatalf("three one-byte lines were cached in a 3 byte budget")
+	}
+}
+
+// TestPayloadFileLineAtTheLimitIsRead checks that a line of exactly the
+// declared limit still reads, which needs room for its terminator.
+func TestPayloadFileLineAtTheLimitIsRead(t *testing.T) {
+	resetPayloadCache(t, defaultPayloadCacheBytes)
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", strings.Repeat("c", maxPayloadLineSize)+"\n")
+
+	payloads, err := newFilePayloadGenerator().loadPayloads(map[string]interface{}{"A": path}, filepath.Join(dir, "one.yaml"))
+	if err != nil {
+		t.Fatalf("a line of exactly the limit failed the read: %s", err)
+	}
+	if len(payloads["A"]) != 1 || len(payloads["A"][0]) != maxPayloadLineSize {
+		t.Fatalf("unexpected payloads: %d lines", len(payloads["A"]))
 	}
 }
 
@@ -214,7 +250,7 @@ func TestPayloadFileCacheConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 
-	if cache.count() != 1 || cache.size() != 6 {
+	if cache.count() != 1 || cache.size() != 2*lineHeaderBytes+6 {
 		t.Fatalf("unexpected cache state: %d entries, %d bytes", cache.count(), cache.size())
 	}
 }
