@@ -55,12 +55,31 @@ func (generator *PayloadGenerator) loadPayloads(payloads map[string]interface{},
 // shared and must not be modified.
 func (generator *PayloadGenerator) loadPayloadsFromFile(name, templatePath string) ([]string, error) {
 	key, info, cacheable := generator.cacheablePayloadFile(name, templatePath)
-	if cacheable {
-		if lines, ok := payloadFiles.get(key, info); ok {
+	if !cacheable {
+		return generator.readPayloadFile(name, templatePath)
+	}
+	if lines, ok := payloadFiles.get(key, info); ok {
+		return lines, nil
+	}
+	// a second template that names the same file while the first one is
+	// reading it waits for that read instead of holding its own copy
+	return payloadFiles.readOnce(key, func() ([]string, error) {
+		if lines, ok := payloadFiles.peek(key, info); ok {
 			return lines, nil
 		}
-	}
+		lines, err := generator.readPayloadFile(name, templatePath)
+		if err != nil {
+			return nil, err
+		}
+		if unchangedOnDisk(key, info) {
+			payloadFiles.put(key, info, lines)
+		}
+		return lines, nil
+	})
+}
 
+// readPayloadFile reads a payload file through the loader and returns its lines.
+func (generator *PayloadGenerator) readPayloadFile(name, templatePath string) ([]string, error) {
 	file, err := generator.options.LoadHelperFile(name, templatePath, generator.catalog)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not load payload file")
@@ -68,9 +87,6 @@ func (generator *PayloadGenerator) loadPayloadsFromFile(name, templatePath strin
 	lines, err := readPayloadLines(file)
 	if err != nil {
 		return nil, errors.Wrapf(err, "could not load payloads from %s", name)
-	}
-	if cacheable && unchangedOnDisk(key, info) {
-		payloadFiles.put(key, info, lines)
 	}
 	return lines, nil
 }

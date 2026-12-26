@@ -296,3 +296,62 @@ func BenchmarkPayloadFileShared(b *testing.B) {
 func BenchmarkPayloadFileUnshared(b *testing.B) {
 	benchmarkPayloadFileRead(b, 0)
 }
+
+// TestConcurrentColdLoadsShareOneRead checks that templates that name the same
+// payload file at the same time read it once and share the lines.
+func TestConcurrentColdLoadsShareOneRead(t *testing.T) {
+	cache := resetPayloadCache(t, defaultPayloadCacheBytes)
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", strings.Repeat("payload-line\n", 500))
+
+	const callers = 8
+	results := make([][]string, callers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			payloads, err := newFilePayloadGenerator().loadPayloads(map[string]interface{}{"A": path}, filepath.Join(dir, "template.yaml"))
+			if err != nil {
+				t.Errorf("caller %d: %s", i, err)
+				return
+			}
+			results[i] = payloads["A"]
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if _, misses := cache.stats(); misses != 1 {
+		t.Fatalf("expected one read of the file, got %d", misses)
+	}
+	for i := 1; i < callers; i++ {
+		if len(results[i]) != len(results[0]) {
+			t.Fatalf("caller %d got %d lines, caller 0 got %d", i, len(results[i]), len(results[0]))
+		}
+		if &results[0][0] != &results[i][0] {
+			t.Fatalf("caller %d kept its own copy of the payloads", i)
+		}
+	}
+}
+
+// TestPayloadFileCacheChargesTheSliceCapacity checks that a grown slice is
+// charged for what it retains, not for the lines it currently holds.
+func TestPayloadFileCacheChargesTheSliceCapacity(t *testing.T) {
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", "a\n")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lines := make([]string, 1, 8)
+	lines[0] = "a"
+	cache := newPayloadFileCache(lineHeaderBytes + 2)
+	cache.put(path, info, lines)
+	if cache.count() != 0 {
+		t.Fatalf("a slice with room for 8 lines was cached in a budget for one")
+	}
+}

@@ -49,8 +49,17 @@ type payloadFileCache struct {
 	bytes    int64
 	entries  map[string]*payloadFileEntry
 	order    *list.List
+	inflight map[string]*payloadRead
 	hits     int
 	misses   int
+}
+
+// payloadRead is a read of one payload file that other callers wait on
+// instead of reading the same file again.
+type payloadRead struct {
+	done  chan struct{}
+	lines []string
+	err   error
 }
 
 // payloadFiles is the cache shared by every payload generator in the process.
@@ -61,6 +70,7 @@ func newPayloadFileCache(maxBytes int64) *payloadFileCache {
 		maxBytes: maxBytes,
 		entries:  make(map[string]*payloadFileEntry),
 		order:    list.New(),
+		inflight: make(map[string]*payloadRead),
 	}
 }
 
@@ -70,23 +80,38 @@ func (c *payloadFileCache) budget() int64 {
 }
 
 // get returns the lines of a cached file when the file still looks the way it
-// did when it was read.
+// did when it was read, and counts the lookup.
 func (c *payloadFileCache) get(key string, info os.FileInfo) ([]string, bool) {
+	return c.lookup(key, info, true)
+}
+
+// peek is get without counting, for a lookup that only re-checks the cache.
+func (c *payloadFileCache) peek(key string, info os.FileInfo) ([]string, bool) {
+	return c.lookup(key, info, false)
+}
+
+func (c *payloadFileCache) lookup(key string, info os.FileInfo, count bool) ([]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	entry, ok := c.entries[key]
 	if !ok {
-		c.misses++
+		if count {
+			c.misses++
+		}
 		return nil, false
 	}
 	if entry.fileSize != info.Size() || !entry.modTime.Equal(info.ModTime()) {
 		c.removeLocked(entry)
-		c.misses++
+		if count {
+			c.misses++
+		}
 		return nil, false
 	}
 	c.order.MoveToFront(entry.elem)
-	c.hits++
+	if count {
+		c.hits++
+	}
 	return entry.lines, true
 }
 
@@ -97,7 +122,9 @@ func (c *payloadFileCache) put(key string, info os.FileInfo, lines []string) {
 	if len(lines) == 0 {
 		return
 	}
-	size := int64(len(lines)) * lineHeaderBytes
+	// the slice that holds the lines is as large as its capacity, not its
+	// length, so a grown slice is charged for what it actually retains
+	size := int64(cap(lines)) * lineHeaderBytes
 	for _, line := range lines {
 		size += int64(len(line))
 	}
@@ -137,6 +164,31 @@ func (c *payloadFileCache) removeLocked(entry *payloadFileEntry) {
 	delete(c.entries, entry.key)
 	c.order.Remove(entry.elem)
 	c.bytes -= entry.bytes
+}
+
+// readOnce runs read for key, or waits for the read another caller started and
+// returns its result. A failed read is not remembered, so the next caller tries
+// again.
+func (c *payloadFileCache) readOnce(key string, read func() ([]string, error)) ([]string, error) {
+	c.mu.Lock()
+	if pending, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		<-pending.done
+		return pending.lines, pending.err
+	}
+	pending := &payloadRead{done: make(chan struct{})}
+	c.inflight[key] = pending
+	c.mu.Unlock()
+
+	lines, err := read()
+
+	c.mu.Lock()
+	pending.lines, pending.err = lines, err
+	delete(c.inflight, key)
+	c.mu.Unlock()
+	close(pending.done)
+
+	return lines, err
 }
 
 // stats reports the cache hits and misses so a caller can check that a second
