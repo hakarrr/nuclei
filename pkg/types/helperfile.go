@@ -37,6 +37,12 @@ func (options *Options) ResolveHelperFilePath(helperFile, templatePath string) (
 	if filepath.IsAbs(helperFile) {
 		return helperFile, true
 	}
+	// a path that starts with a separator but is not absolute is resolved
+	// against the root of the current drive on Windows, which joining it to
+	// the working directory would not reproduce
+	if helperFile != "" && (helperFile[0] == '/' || helperFile[0] == '\\') {
+		return "", false
+	}
 	workingDir, err := os.Getwd()
 	if err != nil {
 		return "", false
