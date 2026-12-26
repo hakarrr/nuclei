@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -197,5 +198,67 @@ func TestAnswerIsRemembered(t *testing.T) {
 	}
 	if got := c.Probes(); got != before {
 		t.Fatalf("probes %d, want %d: a remembered answer was probed again", got, before)
+	}
+}
+
+// A dialer that is not attached to the execution is not a verdict about the
+// port: the probe runs again once one is.
+func TestNoDialerIsNotAVerdict(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+
+	c := testCache()
+	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return nil, errNoDialer
+	}
+	if c.SpeaksHTTP(context.Background(), addr, false) {
+		t.Fatal("a probe with no dialer reported HTTP")
+	}
+	c.dial = (&net.Dialer{}).DialContext
+	if !c.SpeaksHTTP(context.Background(), addr, false) {
+		t.Fatal("a probe with no dialer was remembered as a verdict")
+	}
+}
+
+// A live caller does not take the answer of a probe that belonged to a caller
+// which stopped waiting.
+func TestLiveCallerProbesAfterCanceledCaller(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	addr := srv.Listener.Addr().String()
+
+	c := testCache()
+	c.timeout = 200 * time.Millisecond
+	realDial := (&net.Dialer{}).DialContext
+	var calls atomic.Int32
+	blocked := make(chan struct{})
+	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if calls.Add(1) == 1 {
+			close(blocked)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return realDial(ctx, network, address)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	firstDone := make(chan bool, 1)
+	go func() { firstDone <- c.SpeaksHTTP(ctx, addr, false) }()
+	<-blocked
+
+	liveDone := make(chan bool, 1)
+	go func() { liveDone <- c.SpeaksHTTP(context.Background(), addr, false) }()
+	time.Sleep(20 * time.Millisecond) // let the live caller join the shared probe
+	cancel()
+	<-firstDone
+
+	select {
+	case got := <-liveDone:
+		if !got {
+			t.Fatal("a live caller took a canceled probe's answer")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the live caller never returned")
 	}
 }

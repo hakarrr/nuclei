@@ -16,6 +16,7 @@ package httpservice
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"io"
 	"net"
 	"sync"
@@ -110,9 +111,32 @@ func (c *Cache) SpeaksHTTP(ctx context.Context, hostPort string, useTLS bool) bo
 			c.seen[key] = got
 			c.mu.Unlock()
 		}
-		return got, nil
+		return probeResult{speaks: got, verdict: verdict}, nil
 	})
-	return res.(bool)
+	shared := res.(probeResult)
+	if shared.verdict {
+		return shared.speaks
+	}
+	// The shared probe belonged to a caller that stopped waiting. This caller
+	// is still live, so it probes for itself instead of taking that answer.
+	if ctx.Err() != nil {
+		return shared.speaks
+	}
+	got, verdict := c.probe(ctx, hostPort, useTLS)
+	if verdict {
+		c.mu.Lock()
+		c.seen[key] = got
+		c.mu.Unlock()
+	}
+	return got
+}
+
+// probeResult is one probe's answer. verdict is false when the probe never got
+// an answer of its own, which is not something to hand to another caller or to
+// remember.
+type probeResult struct {
+	speaks  bool
+	verdict bool
 }
 
 // Reset forgets every probe result, so the next scan probes again.
@@ -158,7 +182,9 @@ func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) (speaks
 	c.probes.Add(1)
 	conn, err := dial(ctx, "tcp", hostPort)
 	if err != nil {
-		return false, parent.Err() == nil
+		// A dialer that is not attached to the execution yet says nothing about
+		// the port either.
+		return false, parent.Err() == nil && !stderrors.Is(err, errNoDialer)
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
