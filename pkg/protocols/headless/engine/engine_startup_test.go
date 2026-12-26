@@ -36,7 +36,12 @@ func TestNewWithContextRemovesProfileDirWhenProxyFails(t *testing.T) {
 	// os.MkdirTemp("") places the profile directory in TMPDIR, so an empty
 	// TMPDIR afterwards says the failed start left nothing behind.
 	tempRoot := t.TempDir()
+	// os.TempDir reads TMPDIR on Unix and TMP and TEMP on Windows, so a test that
+	// set only TMPDIR would watch a directory the call never writes to there.
 	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+	require.Equal(t, tempRoot, os.TempDir(), "the call must write its profile directory under the watched root")
 
 	original := newHeadlessProxyFunc
 	newHeadlessProxyFunc = func(*types.Options) (*headlessProxy, error) {
