@@ -1,7 +1,10 @@
 package types
 
 import (
+	"os"
 	"path/filepath"
+
+	filepathutil "github.com/projectdiscovery/nuclei/v3/pkg/utils/filepath"
 )
 
 // ResolveHelperFilePath returns the absolute path the default helper file
@@ -20,13 +23,23 @@ func (options *Options) ResolveHelperFilePath(helperFile, templatePath string) (
 		if err != nil {
 			return "", false
 		}
+		// the loader refuses a hard-linked file after resolving it, so a cache
+		// key must not exist for one
+		if filepathutil.IsHardLinkedRegularFile(absPath) {
+			return "", false
+		}
 		return absPath, true
 	}
 	// With unrestricted local access the default loader opens the path as it
-	// was given, which is relative to the process working directory.
-	absPath, err := filepath.Abs(helperFile)
+	// was given, relative to the working directory. It is joined without
+	// cleaning: a ".." or a symlink in the path is resolved by the kernel when
+	// the file is opened, and cleaning it here could name another file.
+	if filepath.IsAbs(helperFile) {
+		return helperFile, true
+	}
+	workingDir, err := os.Getwd()
 	if err != nil {
 		return "", false
 	}
-	return absPath, true
+	return workingDir + string(filepath.Separator) + helperFile, true
 }
