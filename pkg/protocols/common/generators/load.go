@@ -145,7 +145,10 @@ func readPayloadLines(file io.ReadCloser) ([]string, error) {
 		lines = append(lines, text)
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, pkgTypes.ErrNoMoreRequests) {
-		return lines, errors.Wrapf(err, "a payload line may not be longer than %d bytes", maxPayloadLineSize)
+		if errors.Is(err, bufio.ErrTooLong) {
+			return lines, errors.Wrapf(err, "a payload line may not be longer than %d bytes", maxPayloadLineSize)
+		}
+		return lines, err
 	}
 	return lines, nil
 }

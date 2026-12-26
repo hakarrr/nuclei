@@ -463,3 +463,47 @@ func TestReadOnceWaitsForTheLeader(t *testing.T) {
 		t.Fatalf("expected one read of the file, got %d", reads)
 	}
 }
+
+func TestClearPayloadFileCacheDropsEveryFile(t *testing.T) {
+	cache := resetPayloadCache(t, 1<<20)
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", "one\ntwo\n")
+	templatePath := filepath.Join(dir, "template.yaml")
+
+	generator := newFilePayloadGenerator()
+	if _, err := generator.loadPayloadsFromFile(path, templatePath); err != nil {
+		t.Fatalf("could not load payloads: %s", err)
+	}
+	if cache.count() != 1 || cache.size() == 0 {
+		t.Fatalf("expected the file to be cached, got %d files and %d bytes", cache.count(), cache.size())
+	}
+
+	ClearPayloadFileCache()
+	if cache.count() != 0 || cache.size() != 0 {
+		t.Fatalf("expected an empty cache, got %d files and %d bytes", cache.count(), cache.size())
+	}
+	if _, err := generator.loadPayloadsFromFile(path, templatePath); err != nil {
+		t.Fatalf("could not load payloads after a clear: %s", err)
+	}
+	if cache.count() != 1 {
+		t.Fatalf("expected the file to be cached again, got %d files", cache.count())
+	}
+}
+
+type failingPayloadReader struct{}
+
+func (failingPayloadReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (failingPayloadReader) Close() error             { return nil }
+
+func TestPayloadReadErrorIsNotReportedAsALongLine(t *testing.T) {
+	_, err := readPayloadLines(failingPayloadReader{})
+	if err == nil {
+		t.Fatal("expected the read error")
+	}
+	if strings.Contains(err.Error(), "may not be longer than") {
+		t.Fatalf("a read error was reported as an over-long line: %s", err)
+	}
+	if !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+		t.Fatalf("the read error was lost: %s", err)
+	}
+}

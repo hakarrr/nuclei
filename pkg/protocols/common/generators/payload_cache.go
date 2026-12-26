@@ -161,6 +161,22 @@ func (c *payloadFileCache) put(key string, info os.FileInfo, lines []string) {
 	}
 }
 
+// ClearPayloadFileCache drops every payload file the process keeps in memory.
+// SDK users get this when a NucleiEngine is closed, so the lines of its
+// wordlists are not kept after its templates are gone.
+func ClearPayloadFileCache() {
+	payloadFiles.clear()
+}
+
+// clear drops every entry. Reads in flight are left to finish.
+func (c *payloadFileCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = make(map[string]*payloadFileEntry)
+	c.order.Init()
+	c.bytes = 0
+}
+
 // removeLocked drops an entry from the map, the recency list and the byte
 // count. The caller holds the cache lock.
 func (c *payloadFileCache) removeLocked(entry *payloadFileEntry) {
