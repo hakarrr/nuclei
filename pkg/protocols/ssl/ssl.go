@@ -412,7 +412,7 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 	}
 	var dialErr error
 	defer func() {
-		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr)})
+		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialErr == nil})
 	}()
 	if request.isUnresponsiveAddress(input, addressToDial) {
 		return hosterrorscache.ErrUnresponsiveHost

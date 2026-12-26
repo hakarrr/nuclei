@@ -497,7 +497,7 @@ func (request *Request) executeRequestWithPayloads(variables map[string]interfac
 	}
 	var dialErr error
 	defer func() {
-		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr)})
+		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialErr == nil})
 	}()
 	if request.isUnresponsiveAddress(updatedTarget) {
 		// A skip is a processed request, not an error.

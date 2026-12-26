@@ -71,7 +71,7 @@ func (request *Request) releaseEndpoint(ticket *hostlimit.Ticket, req *generated
 		return
 	}
 	custom := request.hasCustomTimeout(req)
-	o := hostlimit.Outcome{Latency: ticket.Since()}
+	o := hostlimit.Outcome{Latency: ticket.Since(), Answered: resp != nil}
 	switch {
 	case refused:
 		o.Overload = true

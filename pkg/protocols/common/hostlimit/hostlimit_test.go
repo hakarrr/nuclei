@@ -217,6 +217,7 @@ func TestIsRefused(t *testing.T) {
 		{syscall.ECONNREFUSED, true},
 		{&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, true},
 		{errors.New("dial tcp 127.0.0.1:445: connect: connection refused"), true},
+		{errors.New("dial tcp 10.0.0.1:80: connectex: No connection could be made because the target machine actively refused it."), true},
 		{errors.New("read tcp: connection reset by peer"), false},
 	}
 	for _, c := range cases {
@@ -302,5 +303,71 @@ func TestRefusedDialAfterAnswerShrinksLimit(t *testing.T) {
 	tk.Release(Outcome{Overload: IsOverload(refused), Refused: IsRefused(refused)})
 	if got := l.Limit("h:80"); got != 4 {
 		t.Fatalf("limit %d, want 4: an endpoint that answered and then refused is straining", got)
+	}
+}
+
+// A caller queued when the limiter is reset is admitted on the endpoint that
+// replaced the retired one, so it does not run outside the limit.
+func TestResetReAdmitsQueuedCaller(t *testing.T) {
+	l := New(Config{Initial: 1, Min: 1, Max: 1})
+	held, err := l.Acquire(context.Background(), "h:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan *Ticket, 1)
+	go func() {
+		tk, err := l.Acquire(context.Background(), "h:80")
+		if err == nil {
+			got <- tk
+		}
+	}()
+	deadline := time.Now().Add(time.Second)
+	for queued(l, "h:80") == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+
+	l.Reset()
+
+	var tk *Ticket
+	select {
+	case tk = <-got:
+	case <-time.After(time.Second):
+		t.Fatal("the queued caller never returned after Reset")
+	}
+	l.mu.RLock()
+	e := l.endpoints["h:80"]
+	l.mu.RUnlock()
+	if e == nil {
+		t.Fatal("no endpoint for the key after Reset")
+	}
+	e.mu.Lock()
+	inflight := e.inflight
+	e.mu.Unlock()
+	if inflight != 1 {
+		t.Fatalf("in flight %d, want 1: the caller was let go without a slot", inflight)
+	}
+	tk.Release(Outcome{})
+	held.Release(Outcome{})
+}
+
+// A 429 or 503 is a response: the endpoint answered, so a refusal after one is
+// the host dropping traffic and cuts the limit.
+func TestThrottledAnswerCountsForRefusal(t *testing.T) {
+	l := New(Config{Initial: 8, Min: 2, Max: 8, Window: 1000})
+	tk, err := l.Acquire(context.Background(), "h:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk.Release(Outcome{Overload: true, Answered: true})
+	refused := errors.New("dial tcp 10.0.0.1:80: connect: connection refused")
+	tk, err = l.Acquire(context.Background(), "h:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk.Release(Outcome{Refused: IsRefused(refused)})
+	// The 429 cuts the limit once and the refusal cuts it again: the endpoint
+	// answered before it refused.
+	if got := l.Limit("h:80"); got != 2 {
+		t.Fatalf("limit %d, want 2: the endpoint answered before it refused", got)
 	}
 }

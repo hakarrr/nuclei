@@ -107,6 +107,11 @@ type Outcome struct {
 	// answered, refusing is what it does, and halving the limit there would
 	// serialise a scan of dead targets.
 	Refused bool
+	// Answered is set when a response arrived, whatever its status: a refusal
+	// on an endpoint that answered is the host dropping traffic, not a closed
+	// port. It is set for responses whose latency is no sample, such as a 429
+	// or one the template's own timeout covers.
+	Answered bool
 	// Sample is set when the latency is a fair health signal (an ordinary
 	// request with the default timeout).
 	Sample bool
@@ -126,11 +131,18 @@ func (l *Limiter) Acquire(ctx context.Context, key string) (*Ticket, error) {
 	if l == nil || key == "" {
 		return &Ticket{}, nil
 	}
-	e := l.endpoint(key)
-	if err := e.acquire(ctx); err != nil {
-		return nil, err
+	for {
+		e := l.endpoint(key)
+		if err := e.acquire(ctx); err != nil {
+			return nil, err
+		}
+		// A reset replaced this endpoint while the caller queued on it, so the
+		// slot it got limits nothing. Take one on the endpoint that replaced it
+		// instead of running unbounded.
+		if !e.isRetired() {
+			return &Ticket{e: e, start: time.Now()}, nil
+		}
 	}
-	return &Ticket{e: e, start: time.Now()}, nil
 }
 
 // Since returns the time elapsed since admission.
@@ -216,6 +228,12 @@ type endpoint struct {
 
 func (e *endpoint) acquire(ctx context.Context) error {
 	e.mu.Lock()
+	// A caller that arrives after Reset retired the endpoint must not queue on
+	// it: nothing will hand it a slot. Acquire re-reads the limiter instead.
+	if e.retired {
+		e.mu.Unlock()
+		return nil
+	}
 	if e.inflight < int(e.limit) && len(e.waiters) == 0 {
 		e.inflight++
 		e.notePeak()
@@ -263,9 +281,11 @@ func (e *endpoint) release(o Outcome) {
 	if o.Overload || (o.Refused && e.answered) {
 		e.overloads++
 	}
+	if o.Answered || (o.Sample && o.Latency > 0) {
+		e.answered = true
+	}
 	if o.Sample && o.Latency > 0 {
 		e.samples = append(e.samples, o.Latency)
-		e.answered = true
 	}
 	if e.overloads > 0 || len(e.samples) >= e.cfg.Window {
 		e.adjust()
@@ -367,5 +387,8 @@ func IsRefused(err error) bool {
 	if stderrors.Is(err, syscall.ECONNREFUSED) {
 		return true
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "connection refused")
+	// A dialer can wrap the refusal in its own error and drop the errno, and
+	// Windows words it as the target machine actively refusing the connection.
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") || strings.Contains(msg, "actively refused")
 }
