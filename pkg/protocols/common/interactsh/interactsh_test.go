@@ -436,5 +436,6 @@ func TestRequestEventKeepsTheURLAfterDrainingAnEarlyInteraction(t *testing.T) {
 
 	require.ElementsMatch(t, []string{"early"}, client.requests.Keys(false),
 		"a URL whose first interaction arrived before it was registered must still be registered, or the interactions that follow it are buffered and never correlated")
-	require.False(t, client.interactions.Has("early"), "the drained interaction must not stay queued for a later RequestEvent to process twice")
+	require.True(t, client.interactions.Has("early"),
+		"an unmatched buffered interaction must stay queued: a request registered again with more of its response has to be able to match it")
 }

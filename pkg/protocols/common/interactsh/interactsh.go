@@ -569,10 +569,12 @@ func (c *Client) RequestEvent(interactshURLs []string, data *RequestData) {
 			if !matched {
 				// These interactions reached the poller before this request was
 				// registered, so it had nowhere to route them and buffered them
-				// here. They are handled now, and the URL is registered so that
-				// an interaction that follows is correlated with this request
-				// instead of being buffered again with nothing left to read it.
-				c.interactions.Remove(id)
+				// here. They stay buffered: a request that is registered again
+				// with more of its response, as a condition over several
+				// requests does, has to be able to match them. The URL is
+				// registered as well, so an interaction that follows is
+				// correlated with this request instead of being buffered with
+				// nothing left to read it.
 				c.requestLifecycleMu.RLock()
 				if data.Scope.track(id) {
 					_ = c.requests.SetWithExpire(id, data, c.eviction)
