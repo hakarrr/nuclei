@@ -411,8 +411,11 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 		return errkit.Wrap(admitErr, "could not admit request")
 	}
 	var dialErr error
+	// dialed reports that the connect below actually ran: a request skipped
+	// before it says nothing about the endpoint.
+	var dialed bool
 	defer func() {
-		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialErr == nil})
+		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialed && dialErr == nil})
 	}()
 	if request.isUnresponsiveAddress(input, addressToDial) {
 		return hosterrorscache.ErrUnresponsiveHost
@@ -424,6 +427,7 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 	}
 
 	timeStart := time.Now()
+	dialed = true
 	response, err := request.connect(input.Context(), host, hostIp, port)
 	dialErr = err
 	duration := time.Since(timeStart)

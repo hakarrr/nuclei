@@ -184,7 +184,7 @@ func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) (speaks
 	if err != nil {
 		// A dialer that is not attached to the execution yet says nothing about
 		// the port either.
-		return false, parent.Err() == nil && !stderrors.Is(err, errNoDialer)
+		return false, callerStillLive(parent) && !stderrors.Is(err, errNoDialer)
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -193,13 +193,28 @@ func (c *Cache) probe(ctx context.Context, hostPort string, useTLS bool) (speaks
 
 	req := "HEAD / HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
 	if _, err := io.WriteString(conn, req); err != nil {
-		return false, parent.Err() == nil
+		return false, callerStillLive(parent)
 	}
 	buf := make([]byte, 8)
 	if _, err := io.ReadFull(conn, buf); err != nil {
-		return false, parent.Err() == nil
+		return false, callerStillLive(parent)
 	}
 	return isHTTPStatusLine(buf), true
+}
+
+// callerStillLive reports whether a failed probe says something about the port
+// rather than about its caller. A probe bounded by the caller's deadline fails
+// at the same moment the context's timer fires, so the deadline is checked
+// against the clock as well as the context: a probe that ran out of its own
+// timeout still has a verdict, and one that ended with its caller has none.
+func callerStillLive(parent context.Context) bool {
+	if parent.Err() != nil {
+		return false
+	}
+	if deadline, ok := parent.Deadline(); ok && !time.Now().Before(deadline) {
+		return false
+	}
+	return true
 }
 
 // isHTTPStatusLine reports whether b starts like an HTTP/1.x status line.

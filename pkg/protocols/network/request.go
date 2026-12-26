@@ -496,8 +496,11 @@ func (request *Request) executeRequestWithPayloads(variables map[string]interfac
 		return errors.Wrap(admitErr, "could not admit request")
 	}
 	var dialErr error
+	// dialed reports that the dial below actually ran: a request skipped before
+	// it never reached the endpoint, so it says nothing about the endpoint.
+	var dialed bool
 	defer func() {
-		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialErr == nil})
+		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr), Answered: dialed && dialErr == nil})
 	}()
 	if request.isUnresponsiveAddress(updatedTarget) {
 		// A skip is a processed request, not an error.
@@ -506,6 +509,7 @@ func (request *Request) executeRequestWithPayloads(variables map[string]interfac
 		return hosterrorscache.ErrUnresponsiveHost
 	}
 
+	dialed = true
 	if shouldUseTLS {
 		conn, err = request.dialer.DialTLS(input.Context(), "tcp", actualAddress)
 	} else {
