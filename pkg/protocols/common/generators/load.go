@@ -71,6 +71,7 @@ func (generator *PayloadGenerator) loadPayloadsFromFile(name, templatePath strin
 		if err != nil {
 			return nil, err
 		}
+		payloadFiles.noteFileRead()
 		if unchangedOnDisk(key, info) {
 			payloadFiles.put(key, info, lines)
 		}

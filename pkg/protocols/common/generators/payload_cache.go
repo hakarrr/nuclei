@@ -54,6 +54,7 @@ type payloadFileCache struct {
 	hits     int
 	misses   int
 	reads    int
+	waiters  int
 }
 
 // payloadRead is a read of one payload file that other callers wait on
@@ -178,13 +179,13 @@ func (c *payloadFileCache) readOnce(key string, info os.FileInfo, read func() ([
 
 	c.mu.Lock()
 	if pending, ok := c.inflight[inflightKey]; ok {
+		c.waiters++
 		c.mu.Unlock()
 		<-pending.done
 		return pending.lines, pending.err
 	}
 	pending := &payloadRead{done: make(chan struct{})}
 	c.inflight[inflightKey] = pending
-	c.reads++
 	c.mu.Unlock()
 
 	lines, err := read()
@@ -206,12 +207,27 @@ func (c *payloadFileCache) stats() (hits, misses int) {
 	return c.hits, c.misses
 }
 
-// fileReads reports how many times a payload file was read rather than served
-// from the cache.
+// noteFileRead records that a payload file was read from disk, which is what a
+// caller that waits for another read is spared.
+func (c *payloadFileCache) noteFileRead() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads++
+}
+
+// fileReads reports how many payload files were read from disk.
 func (c *payloadFileCache) fileReads() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reads
+}
+
+// waiting reports how many callers are waiting for a read another caller
+// started.
+func (c *payloadFileCache) waiting() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.waiters
 }
 
 // size returns the number of payload bytes the cache holds.

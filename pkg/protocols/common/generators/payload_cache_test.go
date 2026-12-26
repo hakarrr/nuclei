@@ -384,13 +384,17 @@ func TestReadOnceKeepsFileVersionsApart(t *testing.T) {
 		lines, _ := cache.readOnce(path, older, func() ([]string, error) {
 			close(started)
 			<-release
+			cache.noteFileRead()
 			return []string{"old"}, nil
 		})
 		leader <- lines
 	}()
 	<-started
 
-	lines, err := cache.readOnce(path, newer, func() ([]string, error) { return []string{"new"}, nil })
+	lines, err := cache.readOnce(path, newer, func() ([]string, error) {
+		cache.noteFileRead()
+		return []string{"new"}, nil
+	})
 	if err != nil {
 		t.Fatalf("the newer read failed: %s", err)
 	}
@@ -404,5 +408,58 @@ func TestReadOnceKeepsFileVersionsApart(t *testing.T) {
 	}
 	if reads := cache.fileReads(); reads != 2 {
 		t.Fatalf("expected two reads of two versions, got %d", reads)
+	}
+}
+
+// TestReadOnceWaitsForTheLeader checks the wait itself: a caller that arrives
+// while a read is in flight waits for it instead of reading the file again.
+func TestReadOnceWaitsForTheLeader(t *testing.T) {
+	dir := t.TempDir()
+	path := writePayloadFile(t, dir, "words.txt", "one\ntwo\n")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newPayloadFileCache(1 << 20)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	leader := make(chan []string, 1)
+	go func() {
+		lines, _ := cache.readOnce(path, info, func() ([]string, error) {
+			close(started)
+			<-release
+			cache.noteFileRead()
+			return []string{"one", "two"}, nil
+		})
+		leader <- lines
+	}()
+	<-started
+
+	follower := make(chan []string, 1)
+	go func() {
+		lines, _ := cache.readOnce(path, info, func() ([]string, error) {
+			cache.noteFileRead()
+			return []string{"other"}, nil
+		})
+		follower <- lines
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for cache.waiting() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if cache.waiting() == 0 {
+		t.Fatal("the second caller did not wait for the read in flight")
+	}
+	close(release)
+
+	leaderLines := <-leader
+	followerLines := <-follower
+	if len(leaderLines) != 2 || &leaderLines[0] != &followerLines[0] {
+		t.Fatalf("the callers did not share one read: %#v and %#v", leaderLines, followerLines)
+	}
+	if reads := cache.fileReads(); reads != 1 {
+		t.Fatalf("expected one read of the file, got %d", reads)
 	}
 }
