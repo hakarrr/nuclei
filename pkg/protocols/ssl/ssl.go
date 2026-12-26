@@ -411,7 +411,9 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 		return errkit.Wrap(admitErr, "could not admit request")
 	}
 	var dialErr error
-	defer func() { ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr)}) }()
+	defer func() {
+		ticket.Release(hostlimit.Outcome{Overload: hostlimit.IsOverload(dialErr), Refused: hostlimit.IsRefused(dialErr)})
+	}()
 	if request.isUnresponsiveAddress(input, addressToDial) {
 		return hosterrorscache.ErrUnresponsiveHost
 	}

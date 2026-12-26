@@ -78,6 +78,9 @@ func (request *Request) releaseEndpoint(ticket *hostlimit.Ticket, req *generated
 	case err != nil:
 		// A timeout the template asked for is not the endpoint struggling.
 		o.Overload = !custom && hostlimit.IsOverload(err)
+		// A refusal is counted only where the endpoint answered before, so a
+		// host with this port closed is not paced like an overloaded one.
+		o.Refused = !custom && hostlimit.IsRefused(err)
 	case throttled(resp):
 		o.Overload = true
 	default:
